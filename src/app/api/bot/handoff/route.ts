@@ -4,6 +4,7 @@ import { getDb, schema } from "@/lib/db";
 import { apiError, parseBody } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { publish } from "@/server/events/bus";
+import { notificarAtencionHumana } from "@/server/push";
 import { toHandoffReason } from "@/server/bot/handoff";
 
 export const dynamic = "force-dynamic";
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
       type: "conversation.updated",
       data: { conversation: { id: conv.id } },
     });
+    void notificarAtencionHumana(organizationId, conv.id, "Ana pidió que lo atienda una persona");
   }
   return Response.json({ ok: true });
 }

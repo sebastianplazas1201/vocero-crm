@@ -5,6 +5,7 @@ import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { publish } from "@/server/events/bus";
+import { notificarAtencionHumana } from "@/server/push";
 import { moveLeadToStage } from "@/server/leads/stage-history";
 import {
   sendInteractiveList,
@@ -195,6 +196,7 @@ export async function marcarAlerta(organizationId: string, conversationId: strin
     type: "conversation.updated",
     data: { conversation: { id: conversationId, alertaAt: ahora.toISOString(), alertaMotivo: motivo } },
   });
+  void notificarAtencionHumana(organizationId, conversationId, motivo);
 }
 
 /** Lleva el lead de la conversación a la etapa «Cliente» (o la primera ganada). */

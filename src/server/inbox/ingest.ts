@@ -1,4 +1,4 @@
-import { notificarMensajeNuevo } from "@/server/push";
+import { notificarMensajeNuevo, requiereHumano } from "@/server/push";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
@@ -554,7 +554,8 @@ export async function ingestInboundMessage(input: {
     data: { conversation: { id: conversation.id } },
   });
 
-  void notificarMensajeNuevo({
+  // Solo avisa al celular si el chat lo atiende una persona.
+  if (requiereHumano(conversation, despachoActivo())) void notificarMensajeNuevo({
     organizationId,
     conversationId: conversation.id,
     nombre: contact.name ?? null,

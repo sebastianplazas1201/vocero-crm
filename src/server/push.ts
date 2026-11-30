@@ -42,7 +42,15 @@ export function textoDelAviso(nombre: string | null, texto: string | null, tipo:
   return { titulo, cuerpo };
 }
 
-/** Avisa a todos los dispositivos de la organización. Nunca lanza. */
+/**
+ * Solo se avisa cuando hace falta una persona: la IA está en pausa / traspasada,
+ * Ana pidió ayuda (ALERTA, PAGO) o el cerebro no pudo contestar.
+ */
+export function requiereHumano(c: { aiEnabled: boolean; handoffAt: Date | null }, despachoActivo: boolean): boolean {
+  return !despachoActivo || !c.aiEnabled || c.handoffAt != null;
+}
+
+/** Mensaje entrante en un chat que atiende el equipo. Nunca lanza. */
 export async function notificarMensajeNuevo(a: {
   organizationId: string;
   conversationId: string;
@@ -50,20 +58,40 @@ export async function notificarMensajeNuevo(a: {
   texto: string | null;
   tipo: string;
 }): Promise<void> {
+  const { titulo, cuerpo } = textoDelAviso(a.nombre, a.texto, a.tipo);
+  await enviarAviso(a.organizationId, a.conversationId, titulo, cuerpo);
+}
+
+/** Ana (o el sistema) pide a una persona. Busca el nombre del contacto. Nunca lanza. */
+export async function notificarAtencionHumana(organizationId: string, conversationId: string, motivo: string): Promise<void> {
+  try {
+    const [row] = await getDb()
+      .select({ nombre: schema.contact.name })
+      .from(schema.conversation)
+      .innerJoin(schema.contact, eq(schema.contact.id, schema.conversation.contactId))
+      .where(eq(schema.conversation.id, conversationId))
+      .limit(1);
+    const { titulo, cuerpo } = textoDelAviso(row?.nombre ?? null, motivo, "text");
+    await enviarAviso(organizationId, conversationId, `🙋 ${titulo}`, cuerpo);
+  } catch (err) {
+    console.warn("[push]", err instanceof Error ? err.message : err);
+  }
+}
+
+async function enviarAviso(organizationId: string, conversationId: string, titulo: string, cuerpo: string): Promise<void> {
   try {
     if (!configurar()) return;
     const db = getDb();
     const subs = await db
       .select()
       .from(schema.suscripcionPush)
-      .where(eq(schema.suscripcionPush.organizationId, a.organizationId));
+      .where(eq(schema.suscripcionPush.organizationId, organizationId));
     if (!subs.length) return;
-    const { titulo, cuerpo } = textoDelAviso(a.nombre, a.texto, a.tipo);
     const payload = JSON.stringify({
       titulo,
       cuerpo,
-      tag: a.conversationId,
-      url: `/inbox?conversation=${encodeURIComponent(a.conversationId)}`,
+      tag: conversationId,
+      url: `/inbox?conversation=${encodeURIComponent(conversationId)}`,
     });
     const muertas: string[] = [];
     await Promise.all(
