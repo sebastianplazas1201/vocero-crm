@@ -1,19 +1,24 @@
 import { withAuth } from "@/lib/api";
-import { filasExport, htmlExport } from "@/server/exportar-pedidos";
+import { filasExport, htmlExport, pdfExport } from "@/server/exportar-pedidos";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** Cenas confirmadas para cocina: HTML imprimible (o descargable con ?descargar=1). */
+/** Cenas confirmadas para cocina: página HTML o, con ?formato=pdf, un PDF descargable. */
 export const GET = withAuth(async (session, req: Request) => {
-  const html = htmlExport(await filasExport(session.organizationId), new Date());
-  const descargar = new URL(req.url).searchParams.has("descargar");
+  const filas = await filasExport(session.organizationId);
   const hoy = new Date().toISOString().slice(0, 10);
-  return new Response(html, {
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      ...(descargar ? { "content-disposition": `attachment; filename="cenas-confirmadas-${hoy}.html"` } : {}),
-    },
+  if (new URL(req.url).searchParams.get("formato") === "pdf") {
+    const pdf = await pdfExport(filas, new Date());
+    return new Response(new Uint8Array(pdf), {
+      headers: {
+        "content-type": "application/pdf",
+        "cache-control": "no-store",
+        "content-disposition": `attachment; filename="cenas-confirmadas-${hoy}.pdf"`,
+      },
+    });
+  }
+  return new Response(htmlExport(filas, new Date()), {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
 });

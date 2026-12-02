@@ -108,10 +108,10 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;p
 .pedido h2{font-size:18px;margin:0 0 8px}.pedido small{color:#777;font-weight:400}
 .cols{display:flex;gap:16px;flex-wrap:wrap}.datos{flex:1 1 300px}.cel{margin:0 0 8px;font-size:15px}.factura{display:block;width:100%;max-width:420px;object-fit:contain;border:1px solid #ddd;border-radius:6px}
 h3{font-size:14px;margin:10px 0 4px}ul{margin:0;padding-left:18px;font-size:14px}.sin{color:#999;font-size:13px}
-.imprimir{position:sticky;top:8px;float:right;padding:8px 14px;border-radius:8px;border:1px solid #111;background:#111;color:#fff;font-size:14px}
+.imprimir{text-decoration:none;position:sticky;top:8px;float:right;padding:8px 14px;border-radius:8px;border:1px solid #111;background:#111;color:#fff;font-size:14px}
 @media print{.imprimir{display:none}body{padding:0}}
 </style></head><body>
-<button class="imprimir" onclick="window.print()">Imprimir / PDF</button>
+<a class="imprimir" href="/api/pedidos/exportar?formato=pdf">Descargar PDF</a>
 <h1>Cenas confirmadas</h1>
 <p class="gen">Generado el ${esc(fechaGen)} · ordenado por cliente</p>
 <div class="stats">
@@ -165,4 +165,70 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
     });
   }
   return ordenarPorCliente(filas);
+}
+
+/** Helvetica estándar solo cubre WinAnsi: quita emojis y otros símbolos. */
+export function textoPdf(s: string): string {
+  return s.replace(/[^\x20-\x7E -ÿ]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** El mismo documento como PDF real: resumen en la primera página y una página por cliente. */
+export async function pdfExport(filas: FilaExport[], generado: Date): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const normal = await doc.embedFont(StandardFonts.Helvetica);
+  const negrita = await doc.embedFont(StandardFonts.HelveticaBold);
+  const A4: [number, number] = [595, 842];
+  const M = 40;
+  const gris = rgb(0.35, 0.35, 0.35);
+  const r = resumen(filas);
+  const fechaGen = generado.toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "long", timeStyle: "short" });
+
+  let pag = doc.addPage(A4);
+  let y = A4[1] - M;
+  const linea = (t: string, size = 12, font = normal, color = rgb(0, 0, 0)) => {
+    pag.drawText(textoPdf(t), { x: M, y, size, font, color });
+    y -= size + 8;
+  };
+  linea("Cenas confirmadas", 22, negrita);
+  linea(`Generado el ${fechaGen} - ordenado por cliente`, 10, normal, gris);
+  y -= 8;
+  linea(`Cenas: ${r.cenas}`, 13, negrita);
+  linea(`Personas (platos): ${r.personas}`, 13, negrita);
+  linea(`Domicilio / recoge: ${r.domicilio} / ${r.recoge}`);
+  linea(`Total vendido: ${pesos(r.total)}`);
+  linea(`Abonos recibidos: ${pesos(r.abonos)}`);
+  linea(`Saldo por cobrar: ${pesos(r.total - r.abonos)}`);
+  y -= 8;
+  linea("Por fecha de entrega", 13, negrita);
+  for (const [k, v] of r.porFecha) linea(`${k}: ${v.cenas} cenas, ${v.personas} personas`);
+  y -= 8;
+  linea("Clientes", 13, negrita);
+  filas.forEach((f, i) => {
+    if (y < M + 20) {
+      pag = doc.addPage(A4);
+      y = A4[1] - M;
+    }
+    linea(`${i + 1}. ${f.cliente} - ${f.celular || f.telefono || "sin celular"}`, 11);
+  });
+
+  for (const [i, f] of filas.entries()) {
+    pag = doc.addPage(A4);
+    y = A4[1] - M;
+    linea(`${i + 1}. ${f.cliente}`, 18, negrita);
+    linea(`Celular: ${f.celular || f.telefono || "-"}`, 13);
+    if (!f.imagen) {
+      linea("Sin imagen de factura", 11, normal, gris);
+      continue;
+    }
+    const bytes = Buffer.from(f.imagen.split(",")[1] ?? "", "base64");
+    const img = await doc.embedPng(bytes).catch(() => doc.embedJpg(bytes));
+    const maxW = A4[0] - 2 * M;
+    const maxH = y - M;
+    const k = Math.min(maxW / img.width, maxH / img.height, 1);
+    const w = img.width * k;
+    const h = img.height * k;
+    pag.drawImage(img, { x: M + (maxW - w) / 2, y: y - h, width: w, height: h });
+  }
+  return doc.save();
 }

@@ -31,3 +31,18 @@ describe("exportar pedidos", () => {
     expect(htmlExport([fila("<b>x</b>")], new Date())).toContain("&lt;b&gt;x&lt;/b&gt;");
   });
 });
+
+import { pdfExport, textoPdf } from "@/server/exportar-pedidos";
+describe("pdf de cenas", () => {
+  it("quita emojis pero deja tildes", () => {
+    expect(textoPdf("Patry 🩷 Muñoz")).toBe("Patry Muñoz");
+  });
+  it("genera un PDF válido", async () => {
+    const png1x1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const out = await pdfExport(
+      [{ cliente: "Ana 🌹", numero: "1", telefono: null, celular: "300 000 0000", personas: 4, lineas: [], fechaEntrega: "24 de diciembre", entrega: "Recoge", total: 1, abono: 1, imagen: png1x1 }],
+      new Date()
+    );
+    expect(Buffer.from(out.slice(0, 5)).toString()).toBe("%PDF-");
+  });
+});

@@ -176,12 +176,12 @@ export function PipelineClient() {
         <h2 className="text-[17px] font-bold tracking-tight">Pipeline</h2>
         <div className="flex flex-wrap gap-2">
           <a
-            href="/api/pedidos/exportar"
+            href="/api/pedidos/exportar?formato=pdf"
             target="_blank"
             rel="noopener"
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
-            <Download className="h-4 w-4" /> Cenas confirmadas
+            <Download className="h-4 w-4" /> Cenas confirmadas (PDF)
           </a>
           <Button variant="outline" size="sm" onClick={() => setManaging(true)}>
             <Settings2 className="h-4 w-4" /> Gestionar etapas
