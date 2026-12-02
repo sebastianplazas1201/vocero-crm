@@ -35,6 +35,15 @@ export function numeroDe(v: unknown): number | null {
   return null;
 }
 
+/** «Cena navideña para 4 personas» → 4. */
+export function personasDeLineas(lineas: string[]): number | null {
+  for (const l of lineas) {
+    const m = l.match(/(\d+)\s*(personas|platos|cenas)/i);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
 export function ordenarPorCliente<T extends { cliente: string }>(filas: T[]): T[] {
   return [...filas].sort((a, b) => a.cliente.localeCompare(b.cliente, "es", { sensitivity: "base" }));
 }
@@ -138,7 +147,7 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
       numero: p.numero,
       telefono: telefono ? `+${telefono}` : null,
       celular: typeof f.pedido_celular === "string" ? f.pedido_celular : null,
-      personas: numeroDe(f.pedido_personas),
+      personas: numeroDe(f.pedido_personas) ?? personasDeLineas(p.lineas),
       lineas: p.lineas,
       fechaEntrega: p.fechaEntrega,
       entrega: p.entrega,
