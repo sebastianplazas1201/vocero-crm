@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { readMediaFile } from "@/server/whatsapp/media";
 import { pesos } from "@/server/factura";
@@ -33,6 +33,18 @@ export function numeroDe(v: unknown): number | null {
     if (m) return Number(m[0]);
   }
   return null;
+}
+
+/** Celulares colombianos (3xx xxx xxxx) que el cliente escribió en el chat, sin repetir. */
+export function celularesEnTextos(textos: string[]): string[] {
+  const vistos = new Set<string>();
+  for (const t of textos) {
+    for (const m of t.matchAll(/(?<!\d)3\d{2}[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/g)) {
+      const n = m[0].replace(/\D/g, "");
+      vistos.add(`${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`);
+    }
+  }
+  return [...vistos];
 }
 
 /** «Cena navideña para 4 personas» → 4. */
@@ -77,23 +89,9 @@ export function htmlExport(filas: FilaExport[], generado: Date): string {
     .map(
       (f, i) => `
 <section class="pedido">
-  <h2>${i + 1}. ${esc(f.cliente)} <small>#${esc(f.numero)}</small></h2>
-  <div class="cols">
-    <div class="datos">
-      <table>
-        <tr><th>Entrega</th><td>${esc(f.fechaEntrega || "—")}</td></tr>
-        <tr><th>Personas</th><td>${f.personas ?? "—"}</td></tr>
-        <tr><th>Recoge / domicilio</th><td>${esc(f.entrega || "—")}</td></tr>
-        <tr><th>Celular</th><td>${esc(f.celular || f.telefono || "—")}</td></tr>
-        <tr><th>Total</th><td>${pesos(f.total)}</td></tr>
-        <tr><th>Abono</th><td>${pesos(f.abono)}</td></tr>
-        <tr><th>Saldo al entregar</th><td><b>${pesos(Math.max(0, f.total - f.abono))}</b></td></tr>
-      </table>
-      <h3>Pedido</h3>
-      <ul>${f.lineas.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-    </div>
-    ${f.imagen ? `<img class="factura" src="${f.imagen}" alt="Factura de ${esc(f.cliente)}">` : `<p class="sin">Sin imagen de factura</p>`}
-  </div>
+  <h2>${i + 1}. ${esc(f.cliente)}</h2>
+  <p class="cel">Celular: <b>${esc(f.celular || f.telefono || "—")}</b></p>
+  ${f.imagen ? `<img class="factura" src="${f.imagen}" alt="Factura de ${esc(f.cliente)}">` : `<p class="sin">Sin imagen de factura</p>`}
 </section>`
     )
     .join("");
@@ -108,7 +106,7 @@ h1{margin:0 0 4px;font-size:22px}.gen{color:#666;font-size:13px;margin:0 0 16px}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #eee;vertical-align:top}th{color:#555;font-weight:600;width:45%}
 .pedido{border-top:2px solid #111;padding:14px 0;break-inside:avoid;page-break-inside:avoid}
 .pedido h2{font-size:18px;margin:0 0 8px}.pedido small{color:#777;font-weight:400}
-.cols{display:flex;gap:16px;flex-wrap:wrap}.datos{flex:1 1 300px}.factura{flex:0 1 320px;max-width:100%;max-height:520px;object-fit:contain;border:1px solid #ddd;border-radius:6px}
+.cols{display:flex;gap:16px;flex-wrap:wrap}.datos{flex:1 1 300px}.cel{margin:0 0 8px;font-size:15px}.factura{display:block;width:100%;max-width:420px;object-fit:contain;border:1px solid #ddd;border-radius:6px}
 h3{font-size:14px;margin:10px 0 4px}ul{margin:0;padding-left:18px;font-size:14px}.sin{color:#999;font-size:13px}
 .imprimir{position:sticky;top:8px;float:right;padding:8px 14px;border-radius:8px;border:1px solid #111;background:#111;color:#fff;font-size:14px}
 @media print{.imprimir{display:none}body{padding:0}}
@@ -141,12 +139,22 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
   const filas: FilaExport[] = [];
   for (const { p, telefono, ficha } of rows) {
     const f = (ficha ?? {}) as Record<string, unknown>;
+    const textos = p.conversationId
+      ? (
+          await getDb()
+            .select({ text: schema.message.text })
+            .from(schema.message)
+            .where(and(eq(schema.message.conversationId, p.conversationId), eq(schema.message.direction, "in")))
+        ).map((m) => m.text ?? "")
+      : [];
+    const deFicha = typeof f.pedido_celular === "string" ? [f.pedido_celular] : [];
+    const celulares = celularesEnTextos([...deFicha, ...textos]);
     const png = await readMediaFile(organizationId, p.imagenId).catch(() => null);
     filas.push({
       cliente: p.cliente,
       numero: p.numero,
       telefono: telefono ? `+${telefono}` : null,
-      celular: typeof f.pedido_celular === "string" ? f.pedido_celular : null,
+      celular: celulares.length ? celulares.join(" / ") : null,
       personas: numeroDe(f.pedido_personas) ?? personasDeLineas(p.lineas),
       lineas: p.lineas,
       fechaEntrega: p.fechaEntrega,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { htmlExport, numeroDe, personasDeLineas, ordenarPorCliente, resumen, type FilaExport } from "@/server/exportar-pedidos";
+import { celularesEnTextos, htmlExport, numeroDe, personasDeLineas, ordenarPorCliente, resumen, type FilaExport } from "@/server/exportar-pedidos";
 
 const fila = (cliente: string, o: Partial<FilaExport> = {}): FilaExport => ({
   cliente, numero: "1", telefono: null, celular: null, personas: 4, lineas: ["Pollo"],
@@ -13,6 +13,11 @@ describe("exportar pedidos", () => {
   it("saca las personas de las líneas del pedido", () => {
     expect(personasDeLineas(["Cena navideña para 4 personas", "Pollo"])).toBe(4);
     expect(personasDeLineas(["Pollo"])).toBeNull();
+  });
+  it("encuentra celulares escritos de varias formas", () => {
+    expect(celularesEnTextos(["Cel: 3005466617", "3186534298/3160239706", "otra vez 300 546 6617", "cc 1014205364"])).toEqual([
+      "300 546 6617", "318 653 4298", "316 023 9706",
+    ]);
   });
   it("lee personas de texto", () => {
     expect(numeroDe("13 personas")).toBe(13);
