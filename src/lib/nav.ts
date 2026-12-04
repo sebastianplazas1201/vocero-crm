@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  Brain,
   ChartColumn,
   FlaskConical,
   Inbox,
@@ -72,6 +73,7 @@ export function appNavGroups({
   }
   agente.push(
     { href: "/agent", label: "Agente", icon: Sparkles },
+    { href: "/cerebro", label: "Cerebro", icon: Brain },
     { href: "/lab", label: "Laboratorio", icon: FlaskConical }
   );
 

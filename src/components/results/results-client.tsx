@@ -10,6 +10,7 @@ import type {
 import { AdsSection } from "./ads-section";
 import { BotSection } from "./bot-section";
 import { HygieneSection } from "./hygiene-section";
+import { GastoIaSection } from "./gasto-ia-section";
 import { defaultRange, RangePicker, type Range } from "./range-picker";
 import { SalesSection } from "./sales-section";
 
@@ -111,6 +112,7 @@ export function ResultsClient({
         <AdsSection {...ads} />
         <BotSection {...bot} agenda={agenda} />
         <HygieneSection {...hygiene} currency={currency} />
+        <GastoIaSection />
       </div>
     </div>
   );

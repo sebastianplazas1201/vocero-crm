@@ -127,7 +127,7 @@ describe("062 — tema propio", () => {
 });
 
 describe("062 — qué apariencia vale", () => {
-  const negocio = { tema: "papel", letra: "inter", tamano: "grande", densidad: "compacta" };
+  const negocio = { tema: "gatos", letra: "inter", tamano: "grande", densidad: "compacta" };
 
   it("sin cookie vale la del negocio; sin negocio, la de Vocero", () => {
     expect(resolverApariencia(null, negocio)).toEqual({ apariencia: negocio, propia: false });
@@ -135,7 +135,7 @@ describe("062 — qué apariencia vale", () => {
   });
 
   it("la cookie válida de la persona gana", () => {
-    const mia = { tema: "medianoche", letra: "plex", tamano: "chico", densidad: "espaciosa" };
+    const mia = { tema: "gatos-oscuro", letra: "plex", tamano: "chico", densidad: "espaciosa" };
     expect(resolverApariencia(encodeURIComponent(JSON.stringify(mia)), negocio)).toEqual({ apariencia: mia, propia: true });
   });
 
@@ -144,6 +144,12 @@ describe("062 — qué apariencia vale", () => {
     expect(resolverApariencia(JSON.stringify({ tema: "hackeado", letra: "x" }), negocio).apariencia).toEqual(negocio);
     const ilegible = { tema: "propio", propio: { fondo: "#ffffff", texto: "#eeeeee", marco: "#dddddd" }, letra: "urbanist", tamano: "normal", densidad: "normal" };
     expect(resolverApariencia(JSON.stringify(ilegible), negocio).propia).toBe(false);
+  });
+
+  it("un tema que ya no se ofrece cae en el claro u oscuro de Gatos", () => {
+    const vieja = { tema: "medianoche", letra: "plex", tamano: "chico", densidad: "espaciosa" };
+    expect(resolverApariencia(encodeURIComponent(JSON.stringify(vieja)), negocio).apariencia.tema).toBe("gatos-oscuro");
+    expect(resolverApariencia(null, { ...negocio, tema: "papel" }).apariencia.tema).toBe("gatos");
   });
 
   it("el sol y la luna saltan a la pareja y los atributos dicen el modo", () => {

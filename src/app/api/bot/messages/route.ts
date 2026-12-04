@@ -2,7 +2,7 @@ import {
   MAX_TEXT_CHARS_ANY_CHANNEL,
   TEXT_TOO_LONG_ANY_CHANNEL,
 } from "@/server/channels/capabilities";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { apiError, parseBody } from "@/lib/api";
@@ -10,7 +10,8 @@ import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { SendError, sendText } from "@/server/inbox/send";
 import { guardarRespuestaDePrueba } from "@/server/lab/sandbox";
 import { after } from "next/server";
-import { ejecutarMarcas, parsearMarcas } from "@/server/marcas-agente";
+import { ejecutarMarcas, marcarAlerta, parsearMarcas } from "@/server/marcas-agente";
+import { registrarDescarte, revisarRespuesta, revisorActivo } from "@/server/cerebro/revisor";
 import {
   clienteEscribioHacePoco,
   conversacionEnCurso,
@@ -106,6 +107,16 @@ export async function POST(req: Request) {
   }
 
   const conversationId = body.data.conversationId;
+
+  // El revisor lee toda la conversación antes de que salga la respuesta. Se
+  // hace después de contestarle al cerebro: puede tardar hasta minuto y medio.
+  if (revisorActivo()) {
+    const recibido = new Date();
+    const borrador = body.data.text;
+    after(() => revisarYEnviar(organizationId, conversationId, borrador, recibido));
+    return Response.json({ messageId: null, status: "queued" });
+  }
+
   const conTareas =
     marcas.recursos.length > 0 || marcas.listas.length > 0 || marcas.alertas.length > 0 || marcas.pago;
   try {
@@ -140,5 +151,53 @@ export async function POST(req: Request) {
       return apiError(502, err.code, err.message);
     }
     throw err;
+  }
+}
+
+/** ¿El cliente escribió algo después de que llegó este borrador? */
+async function clienteEscribioDespues(organizationId: string, conversationId: string, desde: Date): Promise<boolean> {
+  const [m] = await getDb()
+    .select({ id: schema.message.id })
+    .from(schema.message)
+    .where(
+      and(
+        eq(schema.message.organizationId, organizationId),
+        eq(schema.message.conversationId, conversationId),
+        eq(schema.message.direction, "in"),
+        gt(schema.message.createdAt, desde)
+      )
+    )
+    .limit(1);
+  return Boolean(m);
+}
+
+async function revisarYEnviar(organizationId: string, conversationId: string, borrador: string, recibido: Date) {
+  try {
+    const rev = await revisarRespuesta({ organizationId, conversationId, borrador });
+    if (await clienteEscribioDespues(organizationId, conversationId, recibido)) {
+      // El siguiente turno ya trae lo nuevo: este borrador quedó viejo.
+      await registrarDescarte(organizationId, conversationId, borrador);
+      return;
+    }
+    const [conv] = await getDb()
+      .select({ aiEnabled: schema.conversation.aiEnabled, handoffAt: schema.conversation.handoffAt })
+      .from(schema.conversation)
+      .where(eq(schema.conversation.id, conversationId))
+      .limit(1);
+    if (!conv || !conv.aiEnabled || conv.handoffAt) return;
+    if (rev.accion === "esperar") {
+      await marcarAlerta(organizationId, conversationId, `Ana prefirió no responder: ${rev.motivo}`);
+      return;
+    }
+    const marcas = parsearMarcas(rev.texto);
+    marcas.texto = quitarEmojis(marcas.texto);
+    if (marcas.texto) {
+      await sendText({ conversationId, organizationId, text: marcas.texto, aiGenerated: true });
+    }
+    if (marcas.recursos.length || marcas.listas.length || marcas.alertas.length || marcas.pago) {
+      await ejecutarMarcas(organizationId, conversationId, marcas);
+    }
+  } catch (err) {
+    console.error(`[revisor] ${conversationId}:`, err instanceof Error ? err.message : err);
   }
 }

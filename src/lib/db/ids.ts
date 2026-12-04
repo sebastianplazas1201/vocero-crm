@@ -44,6 +44,8 @@ const prefixes = {
   pedido: "ped",
   imagenPedido: "imped",
   suscripcionPush: "push",
+  aprendizaje: "apr",
+  revisionRespuesta: "rev",
 } as const;
 
 export type IdKind = keyof typeof prefixes;

@@ -11,7 +11,7 @@ import {
   DENSIDADES,
   LETRAS,
   TAMANOS,
-  TEMA_IDS,
+  TEMAS_VISIBLES,
   TEMAS,
   temaPropio,
   tokensMiniatura,
@@ -107,16 +107,15 @@ export function AparienciaClient({
         <CardHeader>
           <CardTitle>Tema</CardTitle>
           <CardDescription>
-            Cambia los colores, el fondo y la forma de toda la app. El acento de tu
-            marca se queda en todos.
+            Claro u oscuro, con los colores de Gatos Restaurante.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div role="radiogroup" aria-label="Tema" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {[...TEMA_IDS, "propio" as const].map((id) => {
+          <div role="radiogroup" aria-label="Tema" className="grid grid-cols-2 gap-3">
+            {TEMAS_VISIBLES.map((id) => {
               const activo = a.tema === id;
-              const nombre = id === "propio" ? "Propio" : TEMAS[id].nombre;
-              const t = tokensMiniatura(id === "propio" ? { tema: "propio", propio: colores } : { tema: id });
+              const nombre = TEMAS[id].nombre;
+              const t = tokensMiniatura({ tema: id });
               return (
                 <button
                   key={id}
@@ -137,7 +136,7 @@ export function AparienciaClient({
                     {activo && <Check className="h-4 w-4 shrink-0 text-brand-ink" strokeWidth={2.2} aria-hidden />}
                   </span>
                   <span className="block px-1 pb-0.5 text-[11.5px] leading-snug text-text-3">
-                    {id === "propio" ? "Tus tres colores." : TEMAS[id].descripcion}
+                    {TEMAS[id].descripcion}
                   </span>
                 </button>
               );

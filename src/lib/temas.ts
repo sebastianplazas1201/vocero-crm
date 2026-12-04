@@ -13,6 +13,8 @@ import { z } from "zod";
 export type Modo = "light" | "dark";
 
 export const TEMA_IDS = [
+  "gatos",
+  "gatos-oscuro",
   "evoia",
   "evoia-claro",
   "menta",
@@ -37,6 +39,101 @@ export type Tema = {
 };
 
 export const TEMAS: Record<TemaId, Tema> = {
+  // Gatos Restaurante (gatosrestaurante.com): blanco, tinta vino y fucsia.
+  gatos: {
+    nombre: "Claro",
+    descripcion: "Blanco con el fucsia de Gatos Restaurante.",
+    modo: "light",
+    pareja: "gatos-oscuro",
+    tokens: {
+      "--bg": "#ffffff",
+      "--bg-subtle": "#fbf5f8",
+      "--bg-panel": "#f6edf2",
+      "--bg-hover": "#f1e4eb",
+      "--bg-raised": "#ffffff",
+      "--text": "#1d1320",
+      "--text-2": "#3f3343",
+      "--text-3": "#65566a",
+      "--text-4": "#968798",
+      "--border": "#eadde4",
+      "--border-strong": "#dccbd4",
+      "--chip-bg": "#ffffff",
+      "--row-hover": "#fbf5f8",
+      "--cal-off": "#fbf5f8",
+      "--chat-bg": "#fbf5f8",
+      "--chat-dibujos": "none",
+      "--bubble-in": "#ffffff",
+      "--bubble-in-border": "#e3d3dc",
+      "--bubble-in-text": "#1d1320",
+      "--bubble-in-muted": "#65566a",
+      "--bubble-in-link": "#a8125f",
+      "--bubble-in-raised": "#fbf5f8",
+      "--bubble-in-line": "#eadde4",
+      "--bubble-out": "#fde7f2",
+      "--bubble-out-border": "#f5c6dd",
+      "--bubble-out-text": "#1d1320",
+      "--bubble-out-muted": "#65566a",
+      "--bubble-out-link": "#a8125f",
+      "--bg-active": "#fde7f2",
+      "--marco-1": "#fbf5f8",
+      "--marco-2": "#f6e6ee",
+      "--riel-activo": "#d81b7f",
+      "--riel-activo-texto": "#ffffff",
+      "--enviar": "#d81b7f",
+      "--enviar-texto": "#ffffff",
+      "--radio-tarjeta": "20px",
+      "--accent-ink": "var(--accent-text)",
+      "--ring": "var(--accent-text)",
+    },
+  },
+  "gatos-oscuro": {
+    nombre: "Oscuro",
+    descripcion: "Casi negro vino con el fucsia de Gatos.",
+    modo: "dark",
+    pareja: "gatos",
+    tokens: {
+      "--bg-subtle": "#120b12",
+      "--bg": "#1f161f",
+      "--row-hover": "#211821",
+      "--bg-raised": "#241a24",
+      "--chip-bg": "#271c27",
+      "--bg-panel": "#2b202b",
+      "--bg-hover": "#312531",
+      "--cal-off": "#120b12",
+      "--text": "#f6eef3",
+      "--text-2": "#d7c8d1",
+      "--text-3": "#ab9aa4",
+      "--text-4": "#7d6c76",
+      "--border": "#4a3946",
+      "--border-strong": "#5e4b5a",
+      "--chat-bg": "#120b12",
+      "--chat-dibujos": "none",
+      "--bubble-in": "#271c27",
+      "--bubble-in-border": "#352833",
+      "--bubble-in-text": "#f6eef3",
+      "--bubble-in-muted": "#ab9aa4",
+      "--bubble-in-link": "#ff8cc6",
+      "--bubble-in-raised": "#302430",
+      "--bubble-in-line": "#3a2d38",
+      "--bubble-out": "#5c0d36",
+      "--bubble-out-border": "#7a1248",
+      "--bubble-out-text": "#ffffff",
+      "--bubble-out-muted": "#f2c9de",
+      "--bubble-out-link": "#ffffff",
+      "--bg-active": "#3a1530",
+      "--marco-1": "#030104",
+      "--marco-2": "#050207",
+      "--riel-activo": "#d81b7f",
+      "--riel-activo-texto": "#ffffff",
+      "--enviar": "#d81b7f",
+      "--enviar-texto": "#ffffff",
+      "--radio-tarjeta": "20px",
+      "--contorno-tarjeta": "1px solid rgba(255,255,255,0.07)",
+      "--sombra-tarjeta": "0 30px 80px -40px rgba(216,27,127,0.35)",
+      "--accent-ink": "#ff8cc6",
+      "--ring": "#ff8cc6",
+    },
+  },
   // Fork de EVOIA — el estilo de evoia.tech: casi negro, lima y un brillo
   // violeta. Minimalista: sin dibujos en el fondo del chat y la respuesta
   // del negocio en lima, como el chat de la web.
@@ -442,8 +539,11 @@ export const aparienciaSchema = z.object({
 });
 export type Apariencia = z.infer<typeof aparienciaSchema>;
 
+/** Los únicos que se ofrecen en Apariencia: claro u oscuro, con los colores de Gatos. */
+export const TEMAS_VISIBLES: TemaId[] = ["gatos", "gatos-oscuro"];
+
 export const APARIENCIA_POR_DEFECTO: Apariencia = {
-  tema: "evoia",
+  tema: "gatos",
   letra: "grotesk",
   tamano: "normal",
   densidad: "normal",
@@ -461,18 +561,26 @@ export function resolverApariencia(
   delNegocio: unknown
 ): { apariencia: Apariencia; propia: boolean } {
   const negocio = aparienciaSchema.safeParse(delNegocio);
-  const base = negocio.success ? negocio.data : APARIENCIA_POR_DEFECTO;
+  const base = soloVisibles(negocio.success ? negocio.data : APARIENCIA_POR_DEFECTO);
   if (cookie) {
     try {
       const propia = aparienciaSchema.safeParse(JSON.parse(decodeURIComponent(cookie)));
       if (propia.success && (propia.data.tema !== "propio" || temaPropio(propia.data.propio).ok)) {
-        return { apariencia: propia.data, propia: true };
+        return { apariencia: soloVisibles(propia.data), propia: true };
       }
     } catch {
       // cookie ilegible: se ignora
     }
   }
   return { apariencia: base, propia: false };
+}
+
+/** Un tema que ya no se ofrece (o el propio) cae en el claro u oscuro de Gatos, según su modo. */
+export function soloVisibles(a: Apariencia): Apariencia {
+  if (a.tema !== "propio" && TEMAS_VISIBLES.includes(a.tema)) return a;
+  const { propio: _propio, ...resto } = a;
+  void _propio;
+  return { ...resto, tema: modoDe(a) === "dark" ? "gatos-oscuro" : "gatos" };
 }
 
 /** El modo (claro u oscuro) que pinta una apariencia. */

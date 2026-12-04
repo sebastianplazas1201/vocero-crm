@@ -1454,3 +1454,46 @@ export const suscripcionPush = pgTable(
   },
   (t) => [uniqueIndex("suscripcion_push_endpoint_idx").on(t.endpoint)]
 );
+
+/**
+ * El cerebro que aprende: conocimiento que la IA saca de lo que el equipo
+ * contestó en los chats. Queda «pendiente» hasta que alguien lo aprueba; al
+ * aprobarlo pasa a la base de conocimiento (kb_entry) y Ana lo usa.
+ */
+export const aprendizaje = pgTable(
+  "aprendizaje",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").references(() => conversation.id, { onDelete: "set null" }),
+    pregunta: text("pregunta").notNull(),
+    respuesta: text("respuesta").notNull(),
+    /** De dónde salió: la frase del equipo que lo enseñó. */
+    evidencia: text("evidencia"),
+    estado: text("estado", { enum: ["pendiente", "aprobado", "descartado"] }).notNull().default("pendiente"),
+    kbEntryId: text("kb_entry_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    decididoAt: timestamp("decidido_at"),
+  },
+  (t) => [index("aprendizaje_org_estado_idx").on(t.organizationId, t.estado)]
+);
+
+/** Lo que hizo el revisor con cada respuesta de Ana (para medir y aprender). */
+export const revisionRespuesta = pgTable(
+  "revision_respuesta",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").references(() => conversation.id, { onDelete: "cascade" }),
+    veredicto: text("veredicto", { enum: ["aprobar", "corregir", "esperar", "descartar", "error"] }).notNull(),
+    borrador: text("borrador").notNull(),
+    final: text("final"),
+    motivo: text("motivo"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("revision_org_fecha_idx").on(t.organizationId, t.createdAt)]
+);

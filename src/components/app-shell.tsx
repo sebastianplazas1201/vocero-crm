@@ -1,5 +1,6 @@
 "use client";
 
+import { EvoiaBurbuja } from "@/components/evoia-burbuja";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import type { Branding } from "@/lib/branding";
@@ -107,6 +108,7 @@ export function AppShell({
             en la barra de abajo, al alcance del pulgar. */}
         <header className="cromo-movil flex h-12 shrink-0 items-center border-b bg-background px-4 text-foreground lg:hidden">
           <BrandLogo branding={branding} className="min-w-0" />
+          <EvoiaBurbuja movil />
         </header>
 
         {aviso}
@@ -125,6 +127,8 @@ export function AppShell({
         >
           {children}
         </main>
+
+        <EvoiaBurbuja />
 
         <BarraMovil
           noLeidos={noLeidos}
