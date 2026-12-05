@@ -46,7 +46,7 @@ export const GET = withAuth(async (session) => {
       .limit(40),
   ]);
   return Response.json({
-    revisor: { activo: revisorActivo(), modelo: modeloRevisor() },
+    revisor: { activo: revisorActivo(), modelo: modeloRevisor() ?? "el mismo de Ana" },
     pendientes,
     aprobados: aprobados[0]?.n ?? 0,
     semana: Object.fromEntries(porVeredicto.map((v) => [v.veredicto, v.n])),

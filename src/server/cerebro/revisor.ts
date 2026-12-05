@@ -14,14 +14,14 @@ import { conocimiento, fichaDelContacto, instruccionesDeAna, lineasDeConversacio
  * cliente sin respuesta por un problema técnico.
  */
 
-export const REVISOR_MODELO_POR_DEFECTO = "anthropic/claude-sonnet-5.5";
-
+/** Apagado por defecto: una sola IA. Se enciende con REVISOR_IA=on. */
 export function revisorActivo(): boolean {
-  return (process.env.REVISOR_IA ?? "on").toLowerCase() !== "off";
+  return (process.env.REVISOR_IA ?? "off").toLowerCase() === "on";
 }
 
-export function modeloRevisor(): string {
-  return process.env.REVISOR_MODEL?.trim() || REVISOR_MODELO_POR_DEFECTO;
+/** El mismo modelo de Ana (Ajustes → IA), salvo que REVISOR_MODEL diga otro. */
+export function modeloRevisor(): string | undefined {
+  return process.env.REVISOR_MODEL?.trim() || undefined;
 }
 
 const salida = z.object({

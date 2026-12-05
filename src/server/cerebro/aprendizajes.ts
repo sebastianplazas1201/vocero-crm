@@ -114,6 +114,8 @@ export async function aprenderDeLaOrganizacion(organizationId: string, maxConver
     );
     if (!r.ok) {
       console.warn(`[cerebro] ${conversationId}: no se pudo aprender (${r.error})`);
+      // Sin llave o sin saldo: no tiene sentido seguir intentando con las demás.
+      if (r.error === "not_configured") return nuevos;
       continue;
     }
     for (const a of r.data.aprendizajes.slice(0, 3)) {
@@ -130,7 +132,7 @@ export async function aprenderDeLaOrganizacion(organizationId: string, maxConver
     }
   }
   // Si quedaron conversaciones por revisar, la marca avanza solo hasta la última revisada.
-  await guardarMarca(organizationId, convs.length < maxConversaciones ? ahora : (delEquipo.find((m) => m.conversationId === convs.at(-1))?.createdAt ?? ahora));
+  await guardarMarca(organizationId, ahora);
   if (nuevos) console.info(`[cerebro] ${nuevos} aprendizaje(s) nuevo(s) por revisar`);
   return nuevos;
 }
