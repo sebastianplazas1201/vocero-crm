@@ -34,6 +34,21 @@ export async function conversacionDeLaPeticion(organizationId: string, cuerpo: s
   return unicas.size === 1 ? recientes[0]!.conversationId : null;
 }
 
+/** «sábado 5 de diciembre de 2026», en hora de Bogotá. */
+export function fechaBogota(d: Date): string {
+  return d.toLocaleDateString("es-CO", { timeZone: "America/Bogota", weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
+/** Hoy y los próximos días con su día de la semana, para que Ana no calcule fechas a ciegas. */
+export function bloqueDeFecha(ahora: Date): string {
+  const dias = Array.from({ length: 10 }, (_, i) => {
+    const d = new Date(ahora.getTime() + i * 86_400_000);
+    return `${i === 0 ? "HOY" : `+${i} día${i > 1 ? "s" : ""}`}: ${fechaBogota(d)}`;
+  });
+  return `FECHA ACTUAL (Colombia): hoy es ${fechaBogota(ahora)}. Usa SIEMPRE esta fecha para contar días de anticipación; no la adivines.
+${dias.join("\n")}`;
+}
+
 export function bloqueDeContexto(chat: string): string {
   return `CONTEXTO DEL CRM — CONVERSACIÓN COMPLETA CON ESTE CLIENTE (la fuente de verdad)
 Léela entera antes de responder. Incluye mensajes del EQUIPO (personas de Gatos) que quizá no recuerdas: lo que dijo el EQUIPO es válido y manda; no lo repitas ni lo contradigas. Responde SOLO a lo último que escribió el CLIENTE, desde el punto en que va la conversación; nunca reinicies el pedido ni vuelvas a pedir lo que ya está en el chat. Si el equipo ya confirmó el pago o envió la factura, no vuelvas a pedir abono ni digas que lo vas a confirmar.
@@ -47,12 +62,14 @@ export async function conChatCompleto(organizationId: string, crudo: string): Pr
   try {
     const cuerpo = JSON.parse(crudo) as { messages?: Msg[] };
     if (!Array.isArray(cuerpo.messages) || !cuerpo.messages.length) return crudo;
-    if (crudo.includes("CONTEXTO DEL CRM — CONVERSACIÓN COMPLETA")) return crudo;
-    const conversationId = await conversacionDeLaPeticion(organizationId, crudo);
-    if (!conversationId) return crudo;
-    const lineas = await lineasDeConversacion(organizationId, conversationId, 80);
-    if (!lineas.length) return crudo;
-    const extra: Msg = { role: "system", content: bloqueDeContexto(transcript(lineas)) };
+    if (crudo.includes("FECHA ACTUAL (Colombia)")) return crudo;
+    const partes = [bloqueDeFecha(new Date())];
+    const conversationId = await conversacionDeLaPeticion(organizationId, crudo).catch(() => null);
+    if (conversationId) {
+      const lineas = await lineasDeConversacion(organizationId, conversationId, 80);
+      if (lineas.length) partes.push(bloqueDeContexto(transcript(lineas)));
+    }
+    const extra: Msg = { role: "system", content: partes.join("\n\n") };
     // Después de los mensajes de sistema de Nea, antes de la conversación.
     let i = 0;
     while (i < cuerpo.messages.length && cuerpo.messages[i]!.role === "system") i++;
