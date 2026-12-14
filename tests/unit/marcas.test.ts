@@ -52,3 +52,16 @@ describe("alerta implícita", () => {
     expect(parsearMarcas("Para 4 personas son *162.000*. ¿Qué fecha?").alertas).toEqual([]);
   });
 });
+
+describe("[[CERRAR]]: el cliente no está interesado", () => {
+  it("se quita del texto y guarda el motivo", () => {
+    const m = parsearMarcas("Entiendo, Diana. Lamentamos no tener cupo para el 24; aquí estamos si más adelante te sirve. [[CERRAR: solo quería el 24]]");
+    expect(m.cerrar).toBe("solo quería el 24");
+    expect(m.texto).toBe("Entiendo, Diana. Lamentamos no tener cupo para el 24; aquí estamos si más adelante te sirve.");
+    expect(m.alertas).toEqual([]);
+  });
+  it("sin motivo, uno genérico; sin la marca, null", () => {
+    expect(parsearMarcas("Listo. [[CERRAR]]").cerrar).toBe("el cliente no está interesado");
+    expect(parsearMarcas("Hola").cerrar).toBeNull();
+  });
+});

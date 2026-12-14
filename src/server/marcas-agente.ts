@@ -23,6 +23,9 @@ import {
  *                            «Opción - descripción» para dar detalle)
  *   [[ALERTA: motivo]]       deja una nota de alerta al equipo SIN pausar la IA
  *   [[PAGO]]                 el cliente envió el abono: pasa a la etapa «Cliente»
+ *   [[CERRAR: motivo]]       el cliente no está interesado: Ana se despidió y
+ *                            el trato pasa a «Perdido» (se acaban los
+ *                            seguimientos). Si vuelve a escribir, Ana lo atiende.
  *
  * Así el agente sigue la conversación y el CRM hace lo demás.
  */
@@ -34,6 +37,8 @@ export type Marcas = {
   listas: (ListaInteractiva | { nombre: string })[];
   alertas: string[];
   pago: boolean;
+  /** Motivo del cierre, o null si Ana no cerró la conversación. */
+  cerrar: string | null;
 };
 
 const MARCA = /\[\[\s*([A-Za-zÁÉÍÓÚáéíóú]+)\s*(?::\s*([\s\S]*?))?\s*\]\]/g;
@@ -60,7 +65,7 @@ function parsearLista(arg: string): ListaInteractiva | { nombre: string } | null
 }
 
 export function parsearMarcas(entrada: string): Marcas {
-  const out: Marcas = { texto: entrada, recursos: [], listas: [], alertas: [], pago: false };
+  const out: Marcas = { texto: entrada, recursos: [], listas: [], alertas: [], pago: false, cerrar: null };
   out.texto = entrada
     .replace(MARCA, (_m, nombre: string, arg?: string) => {
       const clave = quitarTildes(nombre).toUpperCase();
@@ -71,6 +76,7 @@ export function parsearMarcas(entrada: string): Marcas {
         if (l) out.listas.push(l);
       } else if (clave === "ALERTA") out.alertas.push(valor || "Ana pide que alguien revise esta conversación");
       else if (clave === "PAGO") out.pago = true;
+      else if (clave === "CERRAR") out.cerrar = valor || "el cliente no está interesado";
       else return _m; // marca desconocida: se deja tal cual
       return "";
     })
@@ -79,7 +85,7 @@ export function parsearMarcas(entrada: string): Marcas {
     .trim();
   // Red de seguridad: si Ana le dice al cliente que lo consulta con el equipo
   // (o que lo pasa a una persona) y olvidó la marca, igual se avisa.
-  if (!out.alertas.length && !out.pago) {
+  if (!out.alertas.length && !out.pago && !out.cerrar) {
     const motivo = alertaImplicita(out.texto);
     if (motivo) out.alertas.push(motivo);
   }
@@ -240,6 +246,50 @@ export async function pasarACliente(
 }
 
 /**
+ * Lleva el trato a «Perdido» cuando Ana cierra una conversación. Solo desde una
+ * etapa abierta: un cliente que ya pagó (etapa ganada) nunca se marca perdido
+ * porque diga que no a un segundo pedido.
+ */
+export async function pasarAPerdido(
+  organizationId: string,
+  conversationId: string,
+  motivo: string
+): Promise<string | null> {
+  const db = getDb();
+  const [conv] = await db
+    .select({ contactId: schema.conversation.contactId })
+    .from(schema.conversation)
+    .where(scoped(schema.conversation.organizationId, organizationId, eq(schema.conversation.id, conversationId)))
+    .limit(1);
+  if (!conv) return null;
+  const [lead] = await db
+    .select({ id: schema.lead.id, kind: schema.pipelineStage.kind })
+    .from(schema.lead)
+    .innerJoin(schema.pipelineStage, eq(schema.pipelineStage.id, schema.lead.stageId))
+    .where(scoped(schema.lead.organizationId, organizationId, eq(schema.lead.contactId, conv.contactId)))
+    .limit(1);
+  if (!lead || lead.kind !== "open") return null;
+  const etapas = await db
+    .select({ id: schema.pipelineStage.id, name: schema.pipelineStage.name, kind: schema.pipelineStage.kind })
+    .from(schema.pipelineStage)
+    .where(scoped(schema.pipelineStage.organizationId, organizationId))
+    .orderBy(asc(schema.pipelineStage.position));
+  const destino =
+    etapas.find((e) => quitarTildes(e.name).toLowerCase() === "perdido") ?? etapas.find((e) => e.kind === "lost");
+  if (!destino) return null;
+  await moveLeadToStage({
+    organizationId,
+    leadId: lead.id,
+    toStageId: destino.id,
+    source: "bot",
+    lossReason: "otro",
+    lossNote: `Ana cerró la conversación: ${motivo}`.slice(0, 500),
+    extra: { lastActivityAt: new Date() },
+  });
+  return destino.name;
+}
+
+/**
  * Ejecuta lo que pidió el cerebro DESPUÉS de enviar su texto. Nunca lanza:
  * un recurso que falta o una lista que Meta rechaza quedan como nota para el
  * equipo, y la conversación sigue.
@@ -280,6 +330,18 @@ export async function ejecutarMarcas(
       console.error("[marcas] no se pudo guardar la alerta", err)
     );
     await marcarAlerta(organizationId, conversationId, motivo).catch(() => {});
+  }
+  if (marcas.cerrar && !marcas.pago) {
+    try {
+      const etapa = await pasarAPerdido(organizationId, conversationId, marcas.cerrar);
+      await notaDelSistema(
+        organizationId,
+        conversationId,
+        `🚪 Ana cerró la conversación (${marcas.cerrar})${etapa ? ` · pasó a «${etapa}»` : ""}. No se le enviarán seguimientos; si el cliente vuelve a escribir, Ana lo atiende.`
+      );
+    } catch (err) {
+      console.error("[marcas] no se pudo cerrar la conversación", err);
+    }
   }
   if (marcas.pago) {
     try {

@@ -1,7 +1,7 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
-import { recordLeadCreated } from "@/server/leads/stage-history";
+import { moveLeadToStage, recordLeadCreated } from "@/server/leads/stage-history";
 import type { StageChangeSource } from "@/lib/types";
 
 /**
@@ -17,8 +17,9 @@ export async function onLeadActivity(
   const db = getDb();
 
   const existing = await db
-    .select({ id: schema.lead.id })
+    .select({ id: schema.lead.id, kind: schema.pipelineStage.kind })
     .from(schema.lead)
+    .leftJoin(schema.pipelineStage, eq(schema.pipelineStage.id, schema.lead.stageId))
     .where(eq(schema.lead.contactId, contactId))
     .limit(1);
 
@@ -27,10 +28,40 @@ export async function onLeadActivity(
       .update(schema.lead)
       .set({ lastActivityAt: at, updatedAt: new Date() })
       .where(eq(schema.lead.id, existing[0].id));
+    if (existing[0].kind === "lost") {
+      await reabrirSiLoCerroAna(organizationId, existing[0].id).catch((err) =>
+        console.error("[lead] no se pudo reabrir el trato", err)
+      );
+    }
     return;
   }
 
   await createLeadForContact({ organizationId, contactId, at });
+}
+
+/**
+ * Si Ana cerró el trato («no le interesa», [[CERRAR]]) y el cliente vuelve a
+ * escribir, el trato vuelve a «En conversación»: así recibe seguimientos y el
+ * pipeline no lo muestra como perdido mientras compra. Los que cerró una
+ * persona se quedan donde los dejó.
+ */
+async function reabrirSiLoCerroAna(organizationId: string, leadId: string): Promise<void> {
+  const db = getDb();
+  const [ultimo] = await db
+    .select({ source: schema.leadStageEvent.source })
+    .from(schema.leadStageEvent)
+    .where(eq(schema.leadStageEvent.leadId, leadId))
+    .orderBy(desc(schema.leadStageEvent.occurredAt))
+    .limit(1);
+  if (ultimo?.source !== "bot") return;
+  const abiertas = await db
+    .select({ id: schema.pipelineStage.id, name: schema.pipelineStage.name })
+    .from(schema.pipelineStage)
+    .where(and(eq(schema.pipelineStage.organizationId, organizationId), eq(schema.pipelineStage.kind, "open")))
+    .orderBy(asc(schema.pipelineStage.position));
+  const destino = abiertas.find((e) => e.name.toLowerCase() === "en conversación") ?? abiertas[0];
+  if (!destino) return;
+  await moveLeadToStage({ organizationId, leadId, toStageId: destino.id, source: "sistema" });
 }
 
 /**

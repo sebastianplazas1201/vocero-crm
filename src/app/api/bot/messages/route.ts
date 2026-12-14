@@ -92,7 +92,7 @@ export async function POST(req: Request) {
     after(() => guardarNotasInternas(organizationId, conversacion, internas.notas));
   }
   const sinTareas =
-    !marcas.recursos.length && !marcas.listas.length && !marcas.alertas.length && !marcas.pago;
+    !marcas.recursos.length && !marcas.listas.length && !marcas.alertas.length && !marcas.pago && !marcas.cerrar;
   if (
     sinTareas &&
     esRellenoGenerico(marcas.texto) &&
@@ -132,7 +132,7 @@ export async function POST(req: Request) {
   }
 
   const conTareas =
-    marcas.recursos.length > 0 || marcas.listas.length > 0 || marcas.alertas.length > 0 || marcas.pago;
+    marcas.recursos.length > 0 || marcas.listas.length > 0 || marcas.alertas.length > 0 || marcas.pago || Boolean(marcas.cerrar);
   try {
     let messageId: string | null = null;
     if (marcas.texto) {
@@ -211,7 +211,7 @@ async function revisarYEnviar(organizationId: string, conversationId: string, bo
     if (marcas.texto) {
       await sendText({ conversationId, organizationId, text: marcas.texto, aiGenerated: true });
     }
-    if (marcas.recursos.length || marcas.listas.length || marcas.alertas.length || marcas.pago) {
+    if (marcas.recursos.length || marcas.listas.length || marcas.alertas.length || marcas.pago || marcas.cerrar) {
       await ejecutarMarcas(organizationId, conversationId, marcas);
     }
   } catch (err) {
