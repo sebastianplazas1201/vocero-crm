@@ -8,7 +8,7 @@ type Params = { params: Promise<{ id: string }> };
 
 const MENSAJE: Record<string, string> = {
   respondiendo: "Ana está leyendo el chat y responde en unos segundos.",
-  sin_pendientes: "Ana quedó activa. Lo último lo escribió el equipo: responderá cuando el cliente escriba.",
+  sin_mensajes: "Ana quedó activa. El cliente todavía no ha escrito nada para responder.",
   solo_audio: "Ana quedó activa, pero lo pendiente es una nota de voz: escúchala tú.",
   ventana_cerrada: "Ana quedó activa, pero pasaron más de 24 h desde el último mensaje del cliente: WhatsApp solo deja escribir con plantilla.",
   apagada: "El agente está apagado (Agente → interruptor) o el despacho no está configurado.",

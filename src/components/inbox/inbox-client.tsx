@@ -1,6 +1,7 @@
 "use client";
 
 import { QuienSigue } from "./quien-sigue";
+import { BotonAnaResponde } from "./boton-ana-responde";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -420,6 +421,18 @@ export function InboxClient({
     [refetchConversations]
   );
 
+  /** «Que Ana responda»: reactiva a Ana y le pide retomar el chat. Devuelve el aviso. */
+  const anaResponde = useCallback(
+    async (conversationId: string): Promise<string> => {
+      const res = await fetch(`/api/conversations/${conversationId}/ana-responde`, { method: "POST" }).catch(() => null);
+      void refetchConversations();
+      if (!res) return "Sin conexión con el servidor";
+      const data = (await res.json().catch(() => null)) as { mensaje?: string; error?: { message?: string } } | null;
+      return data?.mensaje ?? data?.error?.message ?? "No se pudo pedir a Ana que responda";
+    },
+    [refetchConversations]
+  );
+
   /** 026 — Devuelve el mensaje de error, o null si la conversación ya no existe. */
   const deleteConversation = useCallback(
     async (alsoContact: boolean): Promise<string | null> => {
@@ -518,15 +531,20 @@ export function InboxClient({
                   </p>
                 </div>
               </div>
-              {!panelOpen && (
-                <button
-                  onClick={() => togglePanel(true)}
-                  aria-label="Mostrar detalles"
-                  className="shrink-0 rounded-full border border-border-strong p-1.5 text-text-3 transition-colors hover:border-text-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <PanelRight className="h-4 w-4" strokeWidth={1.7} />
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!(selected as { isTest?: boolean }).isTest && (
+                  <BotonAnaResponde conversationId={selected.id} onAnaResponde={() => anaResponde(selected.id)} />
+                )}
+                {!panelOpen && (
+                  <button
+                    onClick={() => togglePanel(true)}
+                    aria-label="Mostrar detalles"
+                    className="shrink-0 rounded-full border border-border-strong p-1.5 text-text-3 transition-colors hover:border-text-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <PanelRight className="h-4 w-4" strokeWidth={1.7} />
+                  </button>
+                )}
+              </div>
             </header>
             <QuienSigue
               conversation={selected}
@@ -534,13 +552,7 @@ export function InboxClient({
               decidido={decididos[selected.id]}
               onAnaContinua={(mid) => anaContinua(selected.id, mid)}
               onSigoYo={() => void patchConversation({ aiEnabled: false })}
-              onAnaResponde={async () => {
-                const res = await fetch(`/api/conversations/${selected.id}/ana-responde`, { method: "POST" }).catch(() => null);
-                void refetchConversations();
-                if (!res) return "Sin conexión con el servidor";
-                const data = (await res.json().catch(() => null)) as { mensaje?: string; error?: { message?: string } } | null;
-                return data?.mensaje ?? data?.error?.message ?? "No se pudo pedir a Ana que responda";
-              }}
+              onAnaResponde={() => anaResponde(selected.id)}
             />
             <Composer
               // 028: uno por conversación. Sin la llave, el borrador, el adjunto

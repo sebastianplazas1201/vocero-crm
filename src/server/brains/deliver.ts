@@ -1,3 +1,4 @@
+import { pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
@@ -168,7 +169,11 @@ export async function rafagaDe(
           eq(schema.message.conversationId, conversationId),
           eq(schema.message.direction, "in"),
           inArray(schema.message.id, faltan),
-          sql`${schema.message.createdAt} > coalesce((
+          // «Que Ana responda»: el equipo le pide retomar aunque una persona
+          // ya haya escrito después; entonces viajan igual.
+          pedidaPorEquipo(conversationId)
+            ? sql`true`
+            : sql`${schema.message.createdAt} > coalesce((
             select max(s.created_at) from message s
             where s.organization_id = ${organizationId}
               and s.conversation_id = ${conversationId}

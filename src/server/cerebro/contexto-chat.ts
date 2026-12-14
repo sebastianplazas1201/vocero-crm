@@ -1,5 +1,5 @@
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
-import { conversacionesPedidas } from "@/server/dispatch/pedido-equipo";
+import { conversacionesPedidas, pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 import { getDb, schema } from "@/lib/db";
 import { lineasDeConversacion, transcript } from "@/server/cerebro/contexto";
 
@@ -57,6 +57,10 @@ export const REGLAS_DE_SALIDA = `REGLAS QUE NUNCA SE ROMPEN
 - Mientras un pedido esté en curso, "sí", "perfecto", "listo", "ok", una dirección, un nombre o una elección del menú son RESPUESTAS a tu pregunta: confírmalas y pide el SIGUIENTE paso. Nunca te despidas ni digas "cuando quieras retomarlo" si falta algún paso (platos, fecha, entrega, dirección, abono o comprobante).
 - Nunca escribas marcadores como [nombre] o {nombre}: si no sabes el nombre, no lo uses.`;
 
+/** Cuando el equipo pulsa «Que Ana responda». */
+export const RETOMAR = `EL EQUIPO TE PIDIÓ RETOMAR ESTE CHAT AHORA
+Quizá estabas en pausa y el equipo atendió un rato. Lee la conversación completa y continúa desde el punto en que va: si el EQUIPO ya respondió lo último del cliente, no lo repitas ni lo contradigas; responde lo que siga pendiente o da el siguiente paso del pedido. No saludes de nuevo ni te presentes.`;
+
 /** «sábado 5 de diciembre de 2026», en hora de Bogotá. */
 export function fechaBogota(d: Date): string {
   return d.toLocaleDateString("es-CO", { timeZone: "America/Bogota", weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -93,6 +97,7 @@ export async function conChatCompleto(organizationId: string, crudo: string): Pr
     if (conversationId) {
       const lineas = await lineasDeConversacion(organizationId, conversationId, 80);
       if (lineas.length) partes.push(bloqueDeContexto(transcript(lineas)));
+      if (pedidaPorEquipo(conversationId)) partes.push(RETOMAR);
     }
     const extra: Msg = { role: "system", content: partes.join("\n\n") };
     // Después de los mensajes de sistema de Nea, antes de la conversación.

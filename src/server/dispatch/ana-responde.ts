@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, ne } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { despachoActivo } from "@/server/brains/config";
 import { windowMsFor } from "@/server/channels/capabilities";
@@ -9,7 +9,7 @@ import { isWindowOpen } from "@/server/inbox/window";
 
 export type ResultadoAnaResponde =
   | { estado: "respondiendo"; mensajes: number }
-  | { estado: "sin_pendientes" }
+  | { estado: "sin_mensajes" }
   | { estado: "solo_audio" }
   | { estado: "ventana_cerrada" }
   | { estado: "apagada" }
@@ -21,9 +21,8 @@ export type ResultadoAnaResponde =
  *
  * Por qué existe: al pausar y reactivar a Ana, lo que el cliente escribió en
  * medio nunca le llegaba (Andy Bernal, 14 dic: «¿las opciones para el 31 son
- * las mismas?» quedó sin respuesta). Pendiente = todo entrante posterior al
- * último saliente (de Ana o del equipo). Si lo último lo escribió el equipo,
- * no hay nada que contestar: solo se reactiva, y Ana responde lo próximo.
+ * las mismas?» quedó sin respuesta). El botón está siempre en el chat: aunque
+ * el equipo haya escrito lo último, Ana lee TODO y retoma desde donde va.
  */
 export async function anaRespondeAhora(organizationId: string, conversationId: string): Promise<ResultadoAnaResponde> {
   const db = getDb();
@@ -51,26 +50,24 @@ export async function anaRespondeAhora(organizationId: string, conversationId: s
     .set({ aiEnabled: true, handoffAt: null, handoffReason: null, updatedAt: new Date() })
     .where(eq(schema.conversation.id, conversationId));
 
-  const [ultimoSaliente] = await db
-    .select({ createdAt: schema.message.createdAt })
+  // Lo que se le entrega: lo que el cliente dejó sin respuesta; si lo último
+  // lo escribió el equipo, la última ráfaga del cliente. Ana igual lee el chat
+  // completo (lo agrega el proxy) y sigue desde donde va.
+  const recientes = await db
+    .select({ id: schema.message.id, type: schema.message.type, direction: schema.message.direction })
     .from(schema.message)
-    .where(and(eq(schema.message.conversationId, conversationId), eq(schema.message.direction, "out")))
+    .where(eq(schema.message.conversationId, conversationId))
     .orderBy(desc(schema.message.createdAt))
-    .limit(1);
-  const pendientes = await db
-    .select({ id: schema.message.id, type: schema.message.type })
-    .from(schema.message)
-    .where(
-      and(
-        eq(schema.message.conversationId, conversationId),
-        eq(schema.message.direction, "in"),
-        ultimoSaliente ? gt(schema.message.createdAt, ultimoSaliente.createdAt) : ne(schema.message.id, "")
-      )
-    )
-    .orderBy(asc(schema.message.createdAt))
-    .limit(30);
-  if (!pendientes.length) return { estado: "sin_pendientes" };
-  const legibles = pendientes.filter((m) => m.type !== "audio");
+    .limit(40);
+  const primeraEntrante = recientes.findIndex((m) => m.direction === "in");
+  if (primeraEntrante === -1) return { estado: "sin_mensajes" };
+  const rafaga: { id: string; type: string }[] = [];
+  for (const m of recientes.slice(primeraEntrante)) {
+    if (m.direction !== "in") break;
+    rafaga.push(m);
+    if (rafaga.length >= 5) break;
+  }
+  const legibles = rafaga.filter((m) => m.type !== "audio").reverse();
   if (!legibles.length) return { estado: "solo_audio" };
   if (!isWindowOpen(conv.lastInboundAt, new Date(), windowMsFor(conv.channel))) return { estado: "ventana_cerrada" };
 
