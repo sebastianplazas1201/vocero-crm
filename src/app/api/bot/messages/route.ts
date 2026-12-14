@@ -10,14 +10,17 @@ import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { SendError, sendText } from "@/server/inbox/send";
 import { guardarRespuestaDePrueba } from "@/server/lab/sandbox";
 import { after } from "next/server";
-import { ejecutarMarcas, marcarAlerta, parsearMarcas } from "@/server/marcas-agente";
+import { ejecutarMarcas, marcarAlerta, notaDelSistema, parsearMarcas } from "@/server/marcas-agente";
 import { registrarDescarte, revisarRespuesta, revisorActivo } from "@/server/cerebro/revisor";
 import {
   clienteEscribioHacePoco,
   conversacionEnCurso,
   esRellenoGenerico,
   quitarEmojis,
+  quitarMarcadores,
+  separarNotasInternas,
 } from "@/server/filtro-respuesta";
+import { pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 
 export const dynamic = "force-dynamic";
 
@@ -80,7 +83,14 @@ export async function POST(req: Request) {
   // Marcas del cerebro ([[ENVIAR: …]], [[LISTA: …]], [[ALERTA: …]], [[PAGO]]):
   // se quitan del texto y se ejecutan después de enviarlo.
   const marcas = parsearMarcas(body.data.text);
-  marcas.texto = quitarEmojis(marcas.texto);
+  marcas.texto = quitarMarcadores(quitarEmojis(marcas.texto));
+  // Notas internas del modelo («Aclaración para el equipo…»): nunca al cliente.
+  const internas = separarNotasInternas(marcas.texto);
+  marcas.texto = internas.texto;
+  if (internas.notas.length) {
+    const conversacion = body.data.conversationId;
+    after(() => guardarNotasInternas(organizationId, conversacion, internas.notas));
+  }
   const sinTareas =
     !marcas.recursos.length && !marcas.listas.length && !marcas.alertas.length && !marcas.pago;
   if (
@@ -92,7 +102,11 @@ export async function POST(req: Request) {
     console.info(`[bot] relleno descartado en ${body.data.conversationId}: ${marcas.texto}`);
     return Response.json({ messageId: null, status: "skipped" });
   }
-  if (!conv.isTest && !(await clienteEscribioHacePoco(organizationId, body.data.conversationId))) {
+  if (
+    !conv.isTest &&
+    !pedidaPorEquipo(body.data.conversationId) &&
+    !(await clienteEscribioHacePoco(organizationId, body.data.conversationId))
+  ) {
     // Seguimiento del cerebro: los envía el CRM con horario (seguimientos.ts).
     console.info(`[bot] seguimiento del cerebro bloqueado en ${body.data.conversationId}`);
     return Response.json({ messageId: null, status: "skipped" });
@@ -190,7 +204,10 @@ async function revisarYEnviar(organizationId: string, conversationId: string, bo
       return;
     }
     const marcas = parsearMarcas(rev.texto);
-    marcas.texto = quitarEmojis(marcas.texto);
+    marcas.texto = quitarMarcadores(quitarEmojis(marcas.texto));
+    const internas = separarNotasInternas(marcas.texto);
+    marcas.texto = internas.texto;
+    if (internas.notas.length) await guardarNotasInternas(organizationId, conversationId, internas.notas);
     if (marcas.texto) {
       await sendText({ conversationId, organizationId, text: marcas.texto, aiGenerated: true });
     }
@@ -199,5 +216,20 @@ async function revisarYEnviar(organizationId: string, conversationId: string, bo
     }
   } catch (err) {
     console.error(`[revisor] ${conversationId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/** Lo que el modelo quiso decirle al equipo queda como nota y alerta, nunca en el chat. */
+async function guardarNotasInternas(organizationId: string, conversationId: string, notas: string[]) {
+  try {
+    console.warn(`[bot] nota interna retenida en ${conversationId}`);
+    await notaDelSistema(
+      organizationId,
+      conversationId,
+      `🔒 Ana escribió una nota interna que NO se le envió al cliente: «${notas.join(" ").slice(0, 600)}»`
+    );
+    await marcarAlerta(organizationId, conversationId, "Ana dejó una nota interna (no se envió): revisa el chat");
+  } catch (err) {
+    console.error("[bot] no se pudo guardar la nota interna", err);
   }
 }

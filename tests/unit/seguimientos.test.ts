@@ -60,3 +60,18 @@ describe("seguimientos fuera de horario y de ventana", () => {
     }
   });
 });
+
+import { clienteRechazo } from "@/server/seguimientos";
+
+describe("no perseguir a quien ya dijo que no", () => {
+  it("reconoce el rechazo", () => {
+    expect(clienteRechazo("No deseo reservar  / Gracias")).toBe(true);
+    expect(clienteRechazo("Hola buenos días no ya no muchas gracias al fin se decidió que no")).toBe(true);
+    expect(clienteRechazo("Hola no sé pudo poner de acuerdo la gente")).toBe(true);
+  });
+  it("no confunde respuestas normales", () => {
+    expect(clienteRechazo("Lomo glaseado en piña")).toBe(false);
+    expect(clienteRechazo("Gracias, está en deliberación")).toBe(false);
+    expect(clienteRechazo("Para el 24 de diciembre")).toBe(false);
+  });
+});

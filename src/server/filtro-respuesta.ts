@@ -102,3 +102,59 @@ export async function humanoIntervinoHacePoco(
     .limit(1);
   return Boolean(ultimo);
 }
+
+/**
+ * Notas internas que el modelo a veces escribe DENTRO del mensaje al cliente
+ * («Aclaración para el equipo: llamé a la herramienta de handoff por error…»).
+ * Nunca deben salir: se quitan por párrafo y quedan como nota para el equipo.
+ *
+ * Las palabras son las de la trastienda (herramientas, handoff, instrucciones,
+ * notas internas), que en una conversación de restaurante no aparecen.
+ */
+const NOTA_INTERNA = new RegExp(
+  [
+    String.raw`aclaraci[oó]n\s+(?:para|al)\s+(?:el\s+)?equipo`,
+    String.raw`nota\s+(?:interna|para\s+(?:el\s+)?equipo)`,
+    String.raw`(?:^|\n)\s*\(?\s*(?:para\s+el\s+equipo|al\s+equipo|equipo)\s*:`,
+    String.raw`\bhand\s*-?\s*off\b`,
+    String.raw`\bherramienta(?:s)?\b`,
+    String.raw`\b(?:tool|function)\s*(?:call|calling)?\b`,
+    String.raw`\bsystem\s*prompt\b|\bprompt\b`,
+    String.raw`\bmis\s+instrucciones\b|\blas\s+instrucciones\s+(?:me|del\s+sistema)\b`,
+    String.raw`\b(?:llam[eé]|ejecut[eé]|invoqu[eé]|us[eé])\s+(?:a\s+)?(?:la|el)\s+(?:herramienta|funci[oó]n|tool)\b`,
+    String.raw`\bya\s+se\s+ejecutar[aá]\b`,
+    String.raw`\[\s*(?:interno|nota|sistema)\s*[:\]]`,
+  ].join("|"),
+  "i"
+);
+
+/** Separa del texto los párrafos que son notas internas. */
+export function separarNotasInternas(texto: string): { texto: string; notas: string[] } {
+  const parrafos = texto.split(/\n\s*\n/);
+  const quedan: string[] = [];
+  const notas: string[] = [];
+  for (const p of parrafos) {
+    if (!p.trim()) continue;
+    if (NOTA_INTERNA.test(p)) {
+      // Lo que va ANTES de la nota en el mismo párrafo (p. ej. un saludo) se
+      // salva; desde la nota hasta el final del párrafo, todo es nota.
+      const frases = p.split(/(?<=[.!?])\s+/);
+      const desde = frases.findIndex((f) => NOTA_INTERNA.test(f));
+      const corte = desde === -1 ? 0 : desde;
+      const antes = frases.slice(0, corte).join(" ").trim();
+      notas.push(frases.slice(corte).join(" ").trim());
+      if (antes) quedan.push(antes);
+      continue;
+    }
+    quedan.push(p.trim());
+  }
+  return { texto: quedan.join("\n\n").trim(), notas };
+}
+
+/** «Gracias, [nombre].» → «Gracias.»: un marcador sin llenar nunca sale. */
+export function quitarMarcadores(texto: string): string {
+  return texto
+    .replace(/[ \t]*,?[ \t]*[[{]\s*(?:nombre|name|cliente|apellido)\s*[\]}]/gi, "")
+    .replace(/[ \t]+([.,!?;:])/g, "$1")
+    .trim();
+}

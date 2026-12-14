@@ -1,4 +1,5 @@
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { conversacionesPedidas } from "@/server/dispatch/pedido-equipo";
 import { getDb, schema } from "@/lib/db";
 import { lineasDeConversacion, transcript } from "@/server/cerebro/contexto";
 
@@ -23,6 +24,17 @@ export async function conversacionDeLaPeticion(organizationId: string, cuerpo: s
     .where(and(eq(schema.message.organizationId, organizationId), eq(schema.message.direction, "in"), gt(schema.message.createdAt, desde)))
     .orderBy(desc(schema.message.createdAt))
     .limit(100);
+  // «Que Ana responda»: el mensaje del cliente puede ser de hace horas.
+  const pedidas = conversacionesPedidas();
+  if (pedidas.length) {
+    const deEsas = await getDb()
+      .select({ conversationId: schema.message.conversationId, text: schema.message.text, createdAt: schema.message.createdAt })
+      .from(schema.message)
+      .where(and(eq(schema.message.organizationId, organizationId), eq(schema.message.direction, "in"), inArray(schema.message.conversationId, pedidas)))
+      .orderBy(desc(schema.message.createdAt))
+      .limit(40);
+    recientes.push(...deEsas);
+  }
   if (!recientes.length) return null;
   const peticion = norm(cuerpo);
   for (const m of recientes) {
@@ -33,6 +45,17 @@ export async function conversacionDeLaPeticion(organizationId: string, cuerpo: s
   const unicas = new Set(recientes.map((m) => m.conversationId));
   return unicas.size === 1 ? recientes[0]!.conversationId : null;
 }
+
+/**
+ * Reglas fijas que viajan en cada llamada, por errores vistos en chats reales:
+ * notas internas que llegaron al cliente (María Venko), handoffs sin motivo y
+ * despedidas «cuando quieras retomarlo» en mitad del pedido (9 chats).
+ */
+export const REGLAS_DE_SALIDA = `REGLAS QUE NUNCA SE ROMPEN
+- Todo lo que escribes le llega al CLIENTE. Nunca escribas notas, aclaraciones o comentarios para el equipo, ni menciones herramientas, funciones, "handoff", instrucciones o errores tuyos. Para avisarle algo al equipo usa SOLO [[ALERTA: motivo]].
+- No pases la conversación a una persona (handoff) salvo que el cliente lo pida de forma explícita o esté molesto. Si tienes dudas, sigue atendiendo y usa [[ALERTA: motivo]].
+- Mientras un pedido esté en curso, "sí", "perfecto", "listo", "ok", una dirección, un nombre o una elección del menú son RESPUESTAS a tu pregunta: confírmalas y pide el SIGUIENTE paso. Nunca te despidas ni digas "cuando quieras retomarlo" si falta algún paso (platos, fecha, entrega, dirección, abono o comprobante).
+- Nunca escribas marcadores como [nombre] o {nombre}: si no sabes el nombre, no lo uses.`;
 
 /** «sábado 5 de diciembre de 2026», en hora de Bogotá. */
 export function fechaBogota(d: Date): string {
@@ -46,7 +69,9 @@ export function bloqueDeFecha(ahora: Date): string {
     return `${i === 0 ? "HOY" : `+${i} día${i > 1 ? "s" : ""}`}: ${fechaBogota(d)}`;
   });
   return `FECHA ACTUAL (Colombia): hoy es ${fechaBogota(ahora)}. Usa SIEMPRE esta fecha para contar días de anticipación; no la adivines.
-${dias.join("\n")}`;
+${dias.join("\n")}
+
+${REGLAS_DE_SALIDA}`;
 }
 
 export function bloqueDeContexto(chat: string): string {

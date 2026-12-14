@@ -80,6 +80,45 @@ export async function imagenDePedido(organizationId: string, pedidoId: string): 
   return readMediaFile(organizationId, p.imagenId).catch(() => null);
 }
 
+function textoDeConfirmacion(cliente: string, fechaEntrega: string | null, saldo: number): string {
+  const nombre = cliente.split(/\s+/)[0];
+  return (
+    `Listo, ${nombre}. Recibimos tu abono y tu pedido quedó confirmado.` +
+    (fechaEntrega ? ` Te esperamos el ${fechaEntrega}.` : "") +
+    (saldo > 0 ? ` El saldo de ${pesos(saldo)} lo pagas al recibir.` : "") +
+    " Gracias por elegirnos."
+  );
+}
+
+/**
+ * Reenvía la confirmación de un pedido que no salió (p. ej. la ventana de 24 h
+ * estaba cerrada). Se usa cuando el cliente ya respondió a la plantilla.
+ */
+export async function enviarPedido(organizationId: string, pedidoId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const db = getDb();
+  const [p] = await db
+    .select()
+    .from(schema.pedido)
+    .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.id, pedidoId)))
+    .limit(1);
+  if (!p) return { ok: false, error: "Pedido no encontrado" };
+  if (!p.conversationId) return { ok: false, error: "El pedido no tiene conversación de WhatsApp" };
+  const png = await readMediaFile(organizationId, p.imagenId).catch(() => null);
+  if (!png) return { ok: false, error: "No se encontró la imagen del pedido" };
+  try {
+    await sendMediaMessage({
+      conversationId: p.conversationId,
+      organizationId,
+      file: { data: png, mimeType: "image/png", fileName: `pedido-${p.numero}.png` },
+      caption: textoDeConfirmacion(p.cliente, p.fechaEntrega, Math.max(0, p.total - p.abono)),
+    });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "No se pudo enviar por WhatsApp" };
+  }
+  await db.update(schema.pedido).set({ enviadoAt: new Date() }).where(eq(schema.pedido.id, p.id));
+  return { ok: true };
+}
+
 /** El monto del trato en el pipeline = suma de los pedidos del contacto. */
 async function actualizarMonto(organizationId: string, contactId: string) {
   const db = getDb();
@@ -171,12 +210,7 @@ export async function crearPedido(input: {
 
   let envioError: string | null = null;
   if (input.enviar && conversationId) {
-    const nombre = d.cliente.split(/\s+/)[0];
-    const caption =
-      `Listo, ${nombre}. Recibimos tu abono y tu pedido quedó confirmado.` +
-      (d.fechaEntrega ? ` Te esperamos el ${d.fechaEntrega}.` : "") +
-      (saldo > 0 ? ` El saldo de ${pesos(saldo)} lo pagas al recibir.` : "") +
-      " Gracias por elegirnos.";
+    const caption = textoDeConfirmacion(d.cliente, d.fechaEntrega || null, saldo);
     try {
       await sendMediaMessage({
         conversationId,

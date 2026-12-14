@@ -82,15 +82,28 @@ export function ultimaHoraPermitida(desde: number, hasta: number): number | null
   return t > desde ? t : null;
 }
 
-const salida = z.object({ mensaje: z.string().min(1).max(600) });
+const salida = z.object({ enviar: z.boolean().default(true), mensaje: z.string().max(600) });
+
+/**
+ * El cliente ya dijo que no (Heidy, Angie: «no deseo reservar» y aun así les
+ * llegaron 2 seguimientos más). Con esto no se le vuelve a escribir.
+ */
+const RECHAZO =
+  /\b(?:no\s+(?:deseo|quiero|me\s+interesa|vamos|necesito|gracias)|ya\s+no|no\s+muchas\s+gracias|al\s+final\s+no|se\s+decidi[oó]\s+que\s+no|cancel(?:o|ar|amos)|no\s+s[eé]\s+pudo|desist)/i;
+
+export function clienteRechazo(texto: string | null | undefined): boolean {
+  return Boolean(texto && RECHAZO.test(texto));
+}
 
 function sistema(n: 1 | 2) {
   return `Eres Ana, del equipo de Gatos Restaurante (Bogotá). El cliente dejó de responder y le escribes un seguimiento por WhatsApp.
 - 1 o 2 frases, cálida, cordial y natural, como una persona. Sin emojis. Sin "¡Hola! Soy Ana" (ya se conocen): usa su nombre si lo sabes.
 - Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si faltaba el abono del 50%, recuérdalo (llave Bre-B @PLA283); si estaba pensándolo, pregunta con amabilidad cómo va.
 - No repitas información que ya se dio ni inventes precios.
+- NO escribas (responde {"enviar": false, "mensaje": ""}) si el cliente: dijo que no quiere o que ya no; dijo que lo piensa y él escribe; se despidió; ya envió el comprobante y espera la confirmación del equipo; o si lo último que pasó fue que el equipo le respondió.
+- Cupos de cenas: el 24 de diciembre está AGOTADO; quedan del 26 al 31 de diciembre. Si su pedido era para el 24, no le recuerdes el abono: dile con amabilidad que el 24 se agotó y ofrécele del 26 al 31.
 ${n === 1 ? "- Es el primer seguimiento: suave, sin presión." : "- Es el último seguimiento: amable, menciona que las cenas se pueden agotar y que quedas atenta. No insistas más."}
-Responde SOLO JSON: {"mensaje": "..."}`;
+Responde SOLO JSON: {"enviar": true, "mensaje": "..."}`;
 }
 
 let corriendo = false;
@@ -167,6 +180,9 @@ async function quizaSeguir(
   if (!ultimoIn) return; // nunca escribió: eso es una campaña, no un seguimiento
   const tIn = ultimoIn.createdAt.getTime();
   if (ahora - tIn > 24 * H) return;
+  // Sus últimos mensajes dicen que no: no se le persigue.
+  const ultimosDelCliente = mensajes.filter((m) => m.direction === "in").slice(0, 3);
+  if (ultimosDelCliente.some((m) => clienteRechazo(m.text))) return;
 
   const enviados = mensajes
     .filter((m) => m.direction === "out" && m.aiGenerated && m.createdAt.getTime() - tIn > MARGEN_TURNO)
@@ -194,6 +210,10 @@ async function quizaSeguir(
   );
   if (!r.ok) {
     console.error(`[seguimiento] ${c.id}: la IA no respondió (${r.error})`);
+    return;
+  }
+  if (!r.data.enviar) {
+    console.info(`[seguimiento] ${c.id}: no aplica (la IA decidió no escribir)`);
     return;
   }
   const texto = quitarEmojis(r.data.mensaje);

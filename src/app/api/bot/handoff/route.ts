@@ -1,11 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { apiError, parseBody } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { publish } from "@/server/events/bus";
 import { notificarAtencionHumana } from "@/server/push";
-import { toHandoffReason } from "@/server/bot/handoff";
+import { clientePideUnaPersona, toHandoffReason } from "@/server/bot/handoff";
+import { notaDelSistema } from "@/server/marcas-agente";
 
 export const dynamic = "force-dynamic";
 
@@ -56,6 +57,29 @@ export async function POST(req: Request) {
   if (!conv) return apiError(404, "not_found", "Conversación no encontrada");
 
   if (!conv.handoffAt) {
+    // Solo se pausa si el cliente pidió una persona (o está molesto) en lo
+    // último que escribió. Un handoff sin esa evidencia es un error del modelo.
+    const recientes = await db
+      .select({ text: schema.message.text })
+      .from(schema.message)
+      .where(
+        and(
+          eq(schema.message.conversationId, conv.id),
+          eq(schema.message.direction, "in"),
+          gt(schema.message.createdAt, new Date(Date.now() - 2 * 60 * 60 * 1000))
+        )
+      )
+      .orderBy(desc(schema.message.createdAt))
+      .limit(4);
+    if (!clientePideUnaPersona(recientes.map((m) => m.text ?? ""))) {
+      console.warn(`[bot] handoff ignorado en ${conv.id}: el cliente no pidió una persona (motivo: ${body.data.reason ?? "—"})`);
+      await notaDelSistema(
+        organizationId,
+        conv.id,
+        "↩️ Ana intentó pasarle este chat a una persona sin que el cliente lo pidiera. Se ignoró: Ana sigue atendiendo."
+      ).catch(() => {});
+      return Response.json({ ok: true, ignored: true });
+    }
     await db
       .update(schema.conversation)
       .set({

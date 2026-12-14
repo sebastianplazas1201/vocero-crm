@@ -534,11 +534,13 @@ export function InboxClient({
               decidido={decididos[selected.id]}
               onAnaContinua={(mid) => anaContinua(selected.id, mid)}
               onSigoYo={() => void patchConversation({ aiEnabled: false })}
-              onDevolverAna={() =>
-                void patchConversation(
-                  (selected as { handoffAt?: unknown }).handoffAt ? { reactivate: true } : { aiEnabled: true }
-                )
-              }
+              onAnaResponde={async () => {
+                const res = await fetch(`/api/conversations/${selected.id}/ana-responde`, { method: "POST" }).catch(() => null);
+                void refetchConversations();
+                if (!res) return "Sin conexión con el servidor";
+                const data = (await res.json().catch(() => null)) as { mensaje?: string; error?: { message?: string } } | null;
+                return data?.mensaje ?? data?.error?.message ?? "No se pudo pedir a Ana que responda";
+              }}
             />
             <Composer
               // 028: uno por conversación. Sin la llave, el borrador, el adjunto

@@ -127,6 +127,19 @@ export function ConfirmarPedido({
     onDone?.();
   }
 
+  async function enviar(id: string) {
+    setError(null);
+    const res = await fetch(`/api/pedidos/${id}/enviar`, { method: "POST" }).catch(() => null);
+    const j = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+    if (!res?.ok) {
+      setError(j?.error?.message ?? "No se pudo enviar");
+      return;
+    }
+    setAviso("Confirmación enviada al cliente.");
+    void cargar();
+    onDone?.();
+  }
+
   async function borrar(id: string) {
     if (!confirm("¿Eliminar este pedido? No se le avisa al cliente.")) return;
     await fetch(`/api/pedidos/${id}`, { method: "DELETE" });
@@ -153,9 +166,19 @@ export function ConfirmarPedido({
                 {p.fechaEntrega ? ` · ${p.fechaEntrega}` : ""}
                 <span className="block text-[12px] text-text-3">
                   {pesos(p.total)} · abono {pesos(p.abono)}
-                  {p.enviado ? " · enviado" : ""}
+                  {p.enviado ? " · enviado" : " · NO enviado"}
                 </span>
               </a>
+              {!p.enviado && conversationId && (
+                <button
+                  onClick={() => void enviar(p.id)}
+                  className="text-[12px] font-medium text-brand-text hover:underline"
+                  aria-label={`Enviar al cliente el pedido ${p.numero}`}
+                  title="La confirmación no le llegó al cliente. Si la ventana de 24 h está cerrada, primero envíale la plantilla de confirmación."
+                >
+                  Enviar al cliente
+                </button>
+              )}
               <button onClick={() => void borrar(p.id)} className="text-[12px] text-text-3 hover:text-foreground" aria-label={`Eliminar pedido ${p.numero}`}>
                 Eliminar
               </button>
@@ -164,6 +187,7 @@ export function ConfirmarPedido({
         </ul>
       )}
       {aviso && <p className="mb-2 text-[12px] text-brand-text">{aviso}</p>}
+      {error && !abierto && <p className="mb-2 text-[12px] text-red-500">{error}</p>}
       {!abierto ? (
         <Button size="sm" onClick={() => void abrir()}>
           {conversationId ? "Confirmar pedido" : "Nuevo pedido"}

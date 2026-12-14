@@ -86,7 +86,15 @@ describe("/api/bot/llm — el reenvío", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://proveedor.test/api/v1/chat/completions");
-    expect(JSON.parse(init.body as string)).toEqual({ ...JSON.parse(CUERPO), max_tokens: 4000 });
+    // El CRM agrega un mensaje de sistema (fecha de hoy, reglas y, si la
+    // reconoce, la conversación completa); el resto viaja tal cual.
+    const enviado = JSON.parse(init.body as string) as { messages: { role: string; content: string }[] };
+    const original = JSON.parse(CUERPO) as { messages: { role: string; content: string }[] };
+    const agregados = enviado.messages.filter((m) => !original.messages.some((o) => o.content === m.content));
+    expect(agregados).toHaveLength(1);
+    expect(agregados[0]!.role).toBe("system");
+    expect(agregados[0]!.content).toContain("FECHA ACTUAL (Colombia)");
+    expect({ ...enviado, messages: enviado.messages.filter((m) => !agregados.includes(m)) }).toEqual({ ...original, max_tokens: 4000 });
     expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${LLAVE_IA}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ choices: [{ message: { content: "hola!" } }] });
