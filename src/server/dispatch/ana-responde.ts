@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { despachoActivo } from "@/server/brains/config";
 import { windowMsFor } from "@/server/channels/capabilities";
@@ -6,6 +6,7 @@ import { marcarPedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 import { encolarDespacho } from "@/server/dispatch/outbox";
 import { iniciarWorker, programarTanda } from "@/server/dispatch/worker";
 import { isWindowOpen } from "@/server/inbox/window";
+import { marcarAlerta, notaDelSistema } from "@/server/marcas-agente";
 
 export type ResultadoAnaResponde =
   | { estado: "respondiendo"; mensajes: number }
@@ -71,6 +72,7 @@ export async function anaRespondeAhora(organizationId: string, conversationId: s
   if (!legibles.length) return { estado: "solo_audio" };
   if (!isWindowOpen(conv.lastInboundAt, new Date(), windowMsFor(conv.channel))) return { estado: "ventana_cerrada" };
 
+  const desde = new Date();
   marcarPedidaPorEquipo(conversationId);
   const { notBefore } = await encolarDespacho({
     organizationId,
@@ -80,5 +82,33 @@ export async function anaRespondeAhora(organizationId: string, conversationId: s
   });
   iniciarWorker();
   programarTanda(notBefore);
+  setTimeout(() => void avisarSiNoRespondio(organizationId, conversationId, desde), ESPERA_RESPUESTA_MS).unref?.();
   return { estado: "respondiendo", mensajes: legibles.length };
+}
+
+/** Lo normal son 5 a 15 s; con reintentos del modelo, hasta un minuto. */
+const ESPERA_RESPUESTA_MS = 90_000;
+
+/** El botón nunca falla en silencio: si no salió ningún mensaje, el equipo se entera. */
+async function avisarSiNoRespondio(organizationId: string, conversationId: string, desde: Date): Promise<void> {
+  try {
+    const [salio] = await getDb()
+      .select({ id: schema.message.id })
+      .from(schema.message)
+      .where(
+        and(
+          eq(schema.message.organizationId, organizationId),
+          eq(schema.message.conversationId, conversationId),
+          eq(schema.message.direction, "out"),
+          gt(schema.message.createdAt, desde)
+        )
+      )
+      .limit(1);
+    if (salio) return;
+    console.warn(`[ana-responde] sin respuesta en ${conversationId}`);
+    await notaDelSistema(organizationId, conversationId, "⚠️ Se le pidió a Ana que respondiera, pero no escribió nada. Responde tú este chat.");
+    await marcarAlerta(organizationId, conversationId, "Ana no respondió cuando se le pidió: responde tú");
+  } catch (err) {
+    console.error("[ana-responde] no se pudo comprobar la respuesta", err);
+  }
 }

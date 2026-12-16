@@ -7,6 +7,7 @@ import {
   rafagaDe,
   sinDespachar,
 } from "@/server/brains/deliver";
+import { comoMensajesNuevos, pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 import {
   caducarAHumano,
   descartarDespacho,
@@ -210,7 +211,11 @@ async function procesar(fila: FilaDespacho): Promise<void> {
     return;
   }
 
-  const resultado = await entregar(evento, config);
+  // `evento` conserva los ids reales: con ellos se calcula abajo lo pendiente.
+  const saliente = pedidaPorEquipo(fila.conversationId)
+    ? { ...evento, messages: comoMensajesNuevos(evento.messages, fila.id) }
+    : evento;
+  const resultado = await entregar(saliente, config);
   // El lease pudo vencer mientras se esperaba al cerebro y otro pudo retomar
   // la fila: si ya no es nuestra, lo que hagamos aquí pisaría su trabajo.
   if (!(await renovarLease(fila))) return;

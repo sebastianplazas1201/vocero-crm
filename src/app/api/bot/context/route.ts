@@ -3,6 +3,7 @@ import { getDb, schema } from "@/lib/db";
 import { apiError } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { serializeFicha } from "@/server/bot/ficha";
+import { CLAVE_REF_CHAT } from "@/server/cerebro/ref-chat";
 import { findContactByIdentity } from "@/server/inbox/identity";
 import { isWindowOpen, windowRemainingMs } from "@/server/inbox/window";
 import { windowMsFor } from "@/server/channels/capabilities";
@@ -134,7 +135,9 @@ export async function GET(req: Request) {
       waIdentity: contact.waIdentity,
       channel: contact.channel,
       phone: contact.phone,
-      ficha: serializeFicha(contact),
+      // La referencia viaja en el prompt de Nea hasta `/api/bot/llm`, que la
+      // lee para saber de qué chat es la petición y la quita antes del modelo.
+      ficha: { ...serializeFicha(contact), [CLAVE_REF_CHAT]: conversation.id },
     },
     conversation: {
       id: conversation.id,

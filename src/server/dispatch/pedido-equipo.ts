@@ -27,6 +27,15 @@ export function pedidaPorEquipo(conversationId: string, ahora = Date.now()): boo
   return true;
 }
 
+/**
+ * Nea descarta los mensajes cuyo id ya leyó («dedup: … ya leí — quedan 0»). Si
+ * el equipo le pide retomar, el mismo mensaje debe viajar con otro id. Sale del
+ * despacho para que un reintento del MISMO despacho no lo duplique.
+ */
+export function comoMensajesNuevos<T extends { id: string }>(mensajes: readonly T[], dispatchId: string): T[] {
+  return mensajes.map((m) => ({ ...m, id: `${m.id}:${dispatchId}` }));
+}
+
 /** Chats donde el equipo pidió a Ana responder y el permiso sigue vigente. */
 export function conversacionesPedidas(ahora = Date.now()): string[] {
   return [...registro.keys()].filter((id) => pedidaPorEquipo(id, ahora));
