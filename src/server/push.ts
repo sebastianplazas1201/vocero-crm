@@ -78,7 +78,31 @@ export async function notificarAtencionHumana(organizationId: string, conversati
   }
 }
 
+/** La IA dejó de funcionar para TODOS los chats: se avisa al pausarse la llave. Nunca lanza. */
+export async function notificarIaPausada(organizationId: string, sinSaldo: boolean): Promise<void> {
+  await enviarPush(organizationId, {
+    titulo: "⚠️ Ana dejó de responder",
+    cuerpo: sinSaldo
+      ? "La cuenta de IA se quedó sin saldo. Recárgala y prueba la conexión en Ajustes → IA."
+      : "La llave de IA venció o no sirve. Pon una nueva en Ajustes → IA.",
+    tag: "ia-pausada",
+    url: "/settings/ai",
+  });
+}
+
 async function enviarAviso(organizationId: string, conversationId: string, titulo: string, cuerpo: string): Promise<void> {
+  await enviarPush(organizationId, {
+    titulo,
+    cuerpo,
+    tag: conversationId,
+    url: `/inbox?conversation=${encodeURIComponent(conversationId)}`,
+  });
+}
+
+async function enviarPush(
+  organizationId: string,
+  aviso: { titulo: string; cuerpo: string; tag: string; url: string }
+): Promise<void> {
   try {
     if (!configurar()) return;
     const db = getDb();
@@ -87,12 +111,7 @@ async function enviarAviso(organizationId: string, conversationId: string, titul
       .from(schema.suscripcionPush)
       .where(eq(schema.suscripcionPush.organizationId, organizationId));
     if (!subs.length) return;
-    const payload = JSON.stringify({
-      titulo,
-      cuerpo,
-      tag: conversationId,
-      url: `/inbox?conversation=${encodeURIComponent(conversationId)}`,
-    });
+    const payload = JSON.stringify(aviso);
     const muertas: string[] = [];
     await Promise.all(
       subs.map(async (s) => {

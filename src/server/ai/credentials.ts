@@ -1,7 +1,9 @@
+import { ne } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { notificarIaPausada } from "@/server/push";
 import { last4, type AiProviderId, type AiStatus } from "@/lib/ai/presets";
 
 /**
@@ -194,7 +196,7 @@ export async function marcarEstadoPorRespuesta(
   const nuevo = estadoSegunRespuesta(httpStatus);
   if (!nuevo) return false;
   const db = getDb();
-  await db
+  const pausadas = await db
     .update(schema.aiCredentials)
     .set({
       status: nuevo,
@@ -202,7 +204,16 @@ export async function marcarEstadoPorRespuesta(
       statusChangedAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(scoped(schema.aiCredentials.organizationId, organizationId));
+    // Solo la transición: varias llamadas a la vez no son varios avisos.
+    .where(
+      scoped(
+        schema.aiCredentials.organizationId,
+        organizationId,
+        ne(schema.aiCredentials.status, nuevo)
+      )
+    )
+    .returning({ id: schema.aiCredentials.id });
+  if (pausadas.length) void notificarIaPausada(organizationId, nuevo === "paused_no_credit");
   return true;
 }
 

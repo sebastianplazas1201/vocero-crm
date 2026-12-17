@@ -25,6 +25,11 @@ export function toHandoffReason(raw: string | undefined | null): HandoffReason {
     : "modelo";
 }
 
+/** El cerebro devolvió el chat porque FALLÓ, no porque el modelo lo decidiera. */
+export function esFallaTecnica(raw: string | undefined | null): boolean {
+  return raw?.trim().toLowerCase() === "error";
+}
+
 /**
  * ¿El cliente pidió una persona o está molesto? Es la ÚNICA razón válida para
  * que Ana se pause sola. El modelo a veces llama al handoff por error (María

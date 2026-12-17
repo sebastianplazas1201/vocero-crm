@@ -5,8 +5,9 @@ import { apiError, parseBody } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
 import { publish } from "@/server/events/bus";
 import { notificarAtencionHumana } from "@/server/push";
-import { clientePideUnaPersona, toHandoffReason } from "@/server/bot/handoff";
+import { clientePideUnaPersona, esFallaTecnica, toHandoffReason } from "@/server/bot/handoff";
 import { notaDelSistema } from "@/server/marcas-agente";
+import { avisarFallaTecnica } from "@/server/bot/falla-tecnica";
 
 export const dynamic = "force-dynamic";
 
@@ -72,6 +73,12 @@ export async function POST(req: Request) {
       .orderBy(desc(schema.message.createdAt))
       .limit(4);
     if (!clientePideUnaPersona(recientes.map((m) => m.text ?? ""))) {
+      // `error` no lo decide el modelo: el cerebro no pudo contestar y el
+      // cliente quedó sin respuesta. Eso nunca se ignora.
+      if (esFallaTecnica(body.data.reason)) {
+        await avisarFallaTecnica(organizationId, conv.id);
+        return Response.json({ ok: true, alerted: true });
+      }
       console.warn(`[bot] handoff ignorado en ${conv.id}: el cliente no pidió una persona (motivo: ${body.data.reason ?? "—"})`);
       await notaDelSistema(
         organizationId,
