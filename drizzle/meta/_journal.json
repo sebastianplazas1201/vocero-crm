@@ -225,6 +225,13 @@
       "when": 1797538130548,
       "tag": "0031_imagen_descripcion",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797539266818,
+      "tag": "0032_pedido_contacto",
+      "breakpoints": true
     }
   ]
 }

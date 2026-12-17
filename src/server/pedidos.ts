@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
@@ -8,6 +8,7 @@ import { sendMediaMessage } from "@/server/inbox/send";
 import { upsertFicha } from "@/server/bot/ficha";
 import { notaDelSistema, pasarACliente } from "@/server/marcas-agente";
 import { pesos, renderFactura } from "@/server/factura";
+import { personasDeLineas } from "@/server/exportar-pedidos";
 
 /**
  * Pedidos confirmados. Cada uno guarda su resumen en imagen y queda con el
@@ -25,6 +26,13 @@ export const datosPedidoSchema = z.object({
 });
 export type DatosPedido = z.infer<typeof datosPedidoSchema>;
 
+/** Editar: los mismos datos y, si viene, la lista completa de OTROS clientes ligados. */
+export const edicionPedidoSchema = datosPedidoSchema.extend({
+  otrosContactos: z.array(z.string().min(1).max(64)).max(5).optional(),
+});
+
+export type ContactoDePedido = { id: string; nombre: string | null; telefono: string | null; principal: boolean };
+
 export type PedidoDto = {
   id: string;
   numero: string;
@@ -37,6 +45,8 @@ export type PedidoDto = {
   enviado: boolean;
   createdAt: string;
   imagenUrl: string;
+  /** Primero quien hizo el pedido; después los ligados. */
+  contactos: ContactoDePedido[];
 };
 
 export class PedidoError extends Error {
@@ -45,7 +55,7 @@ export class PedidoError extends Error {
   }
 }
 
-function aDto(p: typeof schema.pedido.$inferSelect): PedidoDto {
+function aDto(p: typeof schema.pedido.$inferSelect, contactos: ContactoDePedido[] = []): PedidoDto {
   return {
     id: p.id,
     numero: p.numero,
@@ -57,17 +67,62 @@ function aDto(p: typeof schema.pedido.$inferSelect): PedidoDto {
     abono: p.abono,
     enviado: p.enviadoAt !== null,
     createdAt: p.createdAt.toISOString(),
-    imagenUrl: `/api/pedidos/${p.id}/imagen`,
+    // La imagen cambia al editar y el navegador la guarda un día.
+    imagenUrl: `/api/pedidos/${p.id}/imagen?v=${p.imagenId}`,
+    contactos,
   };
 }
 
+async function contactosDe(
+  organizationId: string,
+  pedidos: readonly { id: string; contactId: string }[]
+): Promise<Map<string, ContactoDePedido[]>> {
+  const salida = new Map<string, ContactoDePedido[]>();
+  if (!pedidos.length) return salida;
+  const db = getDb();
+  const ligados = await db
+    .select({ pedidoId: schema.pedidoContacto.pedidoId, contactId: schema.pedidoContacto.contactId })
+    .from(schema.pedidoContacto)
+    .where(scoped(schema.pedidoContacto.organizationId, organizationId, inArray(schema.pedidoContacto.pedidoId, pedidos.map((p) => p.id))))
+    .orderBy(schema.pedidoContacto.createdAt);
+  const ids = [...new Set([...pedidos.map((p) => p.contactId), ...ligados.map((l) => l.contactId)])];
+  const personas = await db
+    .select({ id: schema.contact.id, nombre: schema.contact.name, telefono: schema.contact.phone })
+    .from(schema.contact)
+    .where(scoped(schema.contact.organizationId, organizationId, inArray(schema.contact.id, ids)));
+  const porId = new Map(personas.map((c) => [c.id, c]));
+  for (const p of pedidos) {
+    const orden = [p.contactId, ...ligados.filter((l) => l.pedidoId === p.id && l.contactId !== p.contactId).map((l) => l.contactId)];
+    salida.set(
+      p.id,
+      orden.flatMap((id, i) => {
+        const c = porId.get(id);
+        return c ? [{ ...c, principal: i === 0 }] : [];
+      })
+    );
+  }
+  return salida;
+}
+
 export async function listarPedidos(organizationId: string, contactId: string): Promise<PedidoDto[]> {
-  const filas = await getDb()
+  const db = getDb();
+  const ligados = db
+    .select({ id: schema.pedidoContacto.pedidoId })
+    .from(schema.pedidoContacto)
+    .where(scoped(schema.pedidoContacto.organizationId, organizationId, eq(schema.pedidoContacto.contactId, contactId)));
+  const filas = await db
     .select()
     .from(schema.pedido)
-    .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.contactId, contactId)))
+    .where(
+      scoped(
+        schema.pedido.organizationId,
+        organizationId,
+        or(eq(schema.pedido.contactId, contactId), inArray(schema.pedido.id, ligados))
+      )
+    )
     .orderBy(desc(schema.pedido.createdAt));
-  return filas.map(aDto);
+  const contactos = await contactosDe(organizationId, filas);
+  return filas.map((f) => aDto(f, contactos.get(f.id)));
 }
 
 export async function imagenDePedido(organizationId: string, pedidoId: string): Promise<Buffer | null> {
@@ -94,7 +149,7 @@ function textoDeConfirmacion(cliente: string, fechaEntrega: string | null, saldo
  * Reenvía la confirmación de un pedido que no salió (p. ej. la ventana de 24 h
  * estaba cerrada). Se usa cuando el cliente ya respondió a la plantilla.
  */
-export async function enviarPedido(organizationId: string, pedidoId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function enviarPedido(organizationId: string, pedidoId: string, aConversacion?: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const db = getDb();
   const [p] = await db
     .select()
@@ -102,15 +157,29 @@ export async function enviarPedido(organizationId: string, pedidoId: string): Pr
     .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.id, pedidoId)))
     .limit(1);
   if (!p) return { ok: false, error: "Pedido no encontrado" };
-  if (!p.conversationId) return { ok: false, error: "El pedido no tiene conversación de WhatsApp" };
+  let conversationId = p.conversationId;
+  let saludo = p.cliente;
+  if (aConversacion && aConversacion !== p.conversationId) {
+    // Solo a alguien del pedido: nunca a un chat cualquiera.
+    const [conv] = await db
+      .select({ id: schema.conversation.id, contactId: schema.conversation.contactId })
+      .from(schema.conversation)
+      .where(scoped(schema.conversation.organizationId, organizationId, eq(schema.conversation.id, aConversacion)))
+      .limit(1);
+    const quien = (await contactosDe(organizationId, [p])).get(p.id)?.find((c) => c.id === conv?.contactId);
+    if (!conv || !quien) return { ok: false, error: "Ese chat no es de un cliente de este pedido" };
+    conversationId = conv.id;
+    if (!quien.principal) saludo = quien.nombre?.trim() || p.cliente;
+  }
+  if (!conversationId) return { ok: false, error: "El pedido no tiene conversación de WhatsApp" };
   const png = await readMediaFile(organizationId, p.imagenId).catch(() => null);
   if (!png) return { ok: false, error: "No se encontró la imagen del pedido" };
   try {
     await sendMediaMessage({
-      conversationId: p.conversationId,
+      conversationId,
       organizationId,
       file: { data: png, mimeType: "image/png", fileName: `pedido-${p.numero}.png` },
-      caption: textoDeConfirmacion(p.cliente, p.fechaEntrega, Math.max(0, p.total - p.abono)),
+      caption: textoDeConfirmacion(saludo, p.fechaEntrega, Math.max(0, p.total - p.abono)),
     });
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "No se pudo enviar por WhatsApp" };
@@ -131,6 +200,136 @@ async function actualizarMonto(organizationId: string, contactId: string) {
     .update(schema.lead)
     .set({ amountCents: suma * 100, updatedAt: new Date() })
     .where(and(eq(schema.lead.organizationId, organizationId), eq(schema.lead.contactId, contactId)));
+}
+
+async function dibujar(organizationId: string, d: DatosPedido, numero: string, emitida: Date) {
+  const [org] = await getDb()
+    .select({ name: schema.organization.name })
+    .from(schema.organization)
+    .where(eq(schema.organization.id, organizationId))
+    .limit(1);
+  const lineas = d.lineas.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 14);
+  const png = await renderFactura({
+    negocio: process.env.NOMBRE_NEGOCIO_FACTURA?.trim() || org?.name || "Tu pedido",
+    numero,
+    emitida: emitida.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Bogota" }),
+    cliente: d.cliente,
+    lineas,
+    fechaEntrega: d.fechaEntrega,
+    entrega: d.entrega,
+    total: d.total,
+    abono: d.abono,
+  });
+  const imagenId = newId("imagenPedido");
+  await saveMediaFile(organizationId, imagenId, png, "image/png");
+  return { lineas, png, imagenId };
+}
+
+/** Qué cambió, para la nota del chat. */
+export function resumenDeCambios(
+  antes: { lineas: string[]; total: number; abono: number; fechaEntrega: string | null; entrega: string | null },
+  despues: { lineas: string[]; total: number; abono: number; fechaEntrega: string | null; entrega: string | null }
+): string {
+  const cambios: string[] = [];
+  if (antes.lineas.join("\n") !== despues.lineas.join("\n")) {
+    cambios.push(antes.lineas[0] !== despues.lineas[0] ? `${antes.lineas[0]} → ${despues.lineas[0]}` : "platos");
+  }
+  if (antes.total !== despues.total) cambios.push(`total ${pesos(antes.total)} → ${pesos(despues.total)}`);
+  if (antes.abono !== despues.abono) cambios.push(`abono ${pesos(antes.abono)} → ${pesos(despues.abono)}`);
+  if (antes.fechaEntrega !== despues.fechaEntrega) cambios.push(`fecha: ${despues.fechaEntrega ?? "sin fecha"}`);
+  if (antes.entrega !== despues.entrega) cambios.push(`entrega: ${despues.entrega ?? "sin dato"}`);
+  return cambios.join(" · ");
+}
+
+/**
+ * Edita un pedido y los clientes ligados. Conserva el número, rehace la imagen
+ * y lo deja como NO enviado: la confirmación que tiene el cliente ya no es la
+ * vigente. No le escribe a nadie.
+ */
+export async function editarPedido(
+  organizationId: string,
+  pedidoId: string,
+  input: z.infer<typeof edicionPedidoSchema>
+): Promise<PedidoDto> {
+  const { otrosContactos, ...d } = input;
+  const db = getDb();
+  const [antes] = await db
+    .select()
+    .from(schema.pedido)
+    .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.id, pedidoId)))
+    .limit(1);
+  if (!antes) throw new PedidoError(404, "not_found", "Pedido no encontrado");
+  const otros = otrosContactos ? [...new Set(otrosContactos)].filter((id) => id !== antes.contactId) : null;
+  if (otros?.length) {
+    const validos = await db
+      .select({ id: schema.contact.id })
+      .from(schema.contact)
+      .where(scoped(schema.contact.organizationId, organizationId, inArray(schema.contact.id, otros)));
+    if (validos.length !== otros.length) throw new PedidoError(422, "invalid", "Uno de los clientes no existe");
+  }
+  const previos = (await contactosDe(organizationId, [antes])).get(antes.id) ?? [];
+
+  const { lineas, imagenId } = await dibujar(organizationId, d, antes.numero, antes.createdAt);
+  const nuevo = {
+    cliente: d.cliente,
+    lineas,
+    fechaEntrega: d.fechaEntrega || null,
+    entrega: d.entrega || null,
+    total: d.total,
+    abono: d.abono,
+  };
+  const cambios = resumenDeCambios(antes, nuevo);
+  const cambioConfirmacion = cambios !== "" || antes.cliente !== d.cliente;
+  const fila = await db.transaction(async (tx) => {
+    const [f] = await tx
+      .update(schema.pedido)
+      .set({ ...nuevo, imagenId, ...(cambioConfirmacion ? { enviadoAt: null } : {}) })
+      .where(eq(schema.pedido.id, antes.id))
+      .returning();
+    if (otros) {
+      await tx.delete(schema.pedidoContacto).where(eq(schema.pedidoContacto.pedidoId, antes.id));
+      if (otros.length) {
+        await tx.insert(schema.pedidoContacto).values(otros.map((contactId) => ({ pedidoId: antes.id, contactId, organizationId })));
+      }
+    }
+    return f!;
+  });
+
+  await actualizarMonto(organizationId, antes.contactId);
+  const saldo = Math.max(0, d.total - d.abono);
+  await upsertFicha({
+    organizationId,
+    contactId: antes.contactId,
+    ficha: {
+      pedido_numero: antes.numero,
+      pedido_total: d.total,
+      pedido_abono: d.abono,
+      pedido_saldo: saldo,
+      ...(personasDeLineas(lineas) ? { pedido_personas: personasDeLineas(lineas) } : {}),
+    },
+  });
+
+  const contactos = (await contactosDe(organizationId, [fila])).get(fila.id) ?? [];
+  const nombres = contactos.map((c) => c.nombre ?? c.telefono ?? "sin nombre").join(" y ");
+  const nuevos = contactos.filter((c) => !previos.some((x) => x.id === c.id));
+  if (cambios || nuevos.length) {
+    const nota = `✏️ Pedido ${antes.numero} actualizado${cambios ? ` · ${cambios}` : ""} · saldo ${pesos(saldo)}${contactos.length > 1 ? ` · clientes: ${nombres}` : ""}`;
+    for (const c of contactos) {
+      const conversationId = c.principal ? antes.conversationId : await ultimaConversacion(organizationId, c.id);
+      if (conversationId) await notaDelSistema(organizationId, conversationId, nota).catch(() => {});
+    }
+  }
+  return aDto(fila, contactos);
+}
+
+async function ultimaConversacion(organizationId: string, contactId: string): Promise<string | null> {
+  const [conv] = await getDb()
+    .select({ id: schema.conversation.id })
+    .from(schema.conversation)
+    .where(scoped(schema.conversation.organizationId, organizationId, eq(schema.conversation.contactId, contactId)))
+    .orderBy(desc(schema.conversation.lastMessageAt))
+    .limit(1);
+  return conv?.id ?? null;
 }
 
 /**
@@ -154,40 +353,11 @@ export async function crearPedido(input: {
     .limit(1);
   if (!contacto) throw new PedidoError(404, "not_found", "Contacto no encontrado");
 
-  let conversationId = input.conversationId ?? null;
-  if (!conversationId) {
-    const [conv] = await db
-      .select({ id: schema.conversation.id })
-      .from(schema.conversation)
-      .where(scoped(schema.conversation.organizationId, organizationId, eq(schema.conversation.contactId, contactId)))
-      .orderBy(desc(schema.conversation.lastMessageAt))
-      .limit(1);
-    conversationId = conv?.id ?? null;
-  }
-
-  const [org] = await db
-    .select({ name: schema.organization.name })
-    .from(schema.organization)
-    .where(eq(schema.organization.id, organizationId))
-    .limit(1);
+  const conversationId = input.conversationId ?? (await ultimaConversacion(organizationId, contactId));
 
   const ahora = new Date();
   const numero = ahora.getTime().toString(36).slice(-6).toUpperCase();
-  const lineas = d.lineas.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 14);
-  const png = await renderFactura({
-    negocio: process.env.NOMBRE_NEGOCIO_FACTURA?.trim() || org?.name || "Tu pedido",
-    numero,
-    emitida: ahora.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Bogota" }),
-    cliente: d.cliente,
-    lineas,
-    fechaEntrega: d.fechaEntrega,
-    entrega: d.entrega,
-    total: d.total,
-    abono: d.abono,
-  });
-
-  const imagenId = newId("imagenPedido");
-  await saveMediaFile(organizationId, imagenId, png, "image/png");
+  const { lineas, png, imagenId } = await dibujar(organizationId, d, numero, ahora);
   const [fila] = await db
     .insert(schema.pedido)
     .values({
@@ -243,7 +413,7 @@ export async function crearPedido(input: {
   } else {
     await moverContactoACliente(organizationId, contactId);
   }
-  return { pedido: aDto(pedido), envioError };
+  return { pedido: aDto(pedido, (await contactosDe(organizationId, [pedido])).get(pedido.id)), envioError };
 }
 
 /** Sin conversación: mueve directo el lead del contacto a «Cliente». */

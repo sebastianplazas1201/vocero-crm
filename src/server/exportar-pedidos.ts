@@ -129,6 +129,17 @@ ${tarjetas || "<p>Todavía no hay cenas confirmadas.</p>"}
 </body></html>`;
 }
 
+/** Al celular de quien hizo el pedido se le suman los de los clientes ligados. */
+export function conLigados(
+  celular: string | null,
+  telefono: string | null,
+  ligados: readonly { telefono: string | null; nombre: string | null }[]
+): string | null {
+  const otros = ligados.filter((l) => l.telefono).map((l) => `+${l.telefono}${l.nombre ? ` (${l.nombre})` : ""}`);
+  if (!otros.length) return celular;
+  return [celular ?? (telefono ? `+${telefono}` : null), ...otros].filter(Boolean).join(" / ");
+}
+
 export async function filasExport(organizationId: string): Promise<FilaExport[]> {
   const rows = await getDb()
     .select({ p: schema.pedido, telefono: schema.contact.phone, ficha: schema.contact.ficha })
@@ -136,6 +147,11 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
     .innerJoin(schema.contact, eq(schema.contact.id, schema.pedido.contactId))
     .where(eq(schema.pedido.organizationId, organizationId))
     .orderBy(asc(schema.pedido.cliente));
+  const ligados = await getDb()
+    .select({ pedidoId: schema.pedidoContacto.pedidoId, telefono: schema.contact.phone, nombre: schema.contact.name })
+    .from(schema.pedidoContacto)
+    .innerJoin(schema.contact, eq(schema.contact.id, schema.pedidoContacto.contactId))
+    .where(eq(schema.pedidoContacto.organizationId, organizationId));
   const filas: FilaExport[] = [];
   for (const { p, telefono, ficha } of rows) {
     const f = (ficha ?? {}) as Record<string, unknown>;
@@ -154,7 +170,11 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
       cliente: p.cliente,
       numero: p.numero,
       telefono: telefono ? `+${telefono}` : null,
-      celular: celulares.length ? celulares.join(" / ") : null,
+      celular: conLigados(
+        celulares.length ? celulares.join(" / ") : null,
+        telefono,
+        ligados.filter((l) => l.pedidoId === p.id)
+      ),
       personas: numeroDe(f.pedido_personas) ?? personasDeLineas(p.lineas),
       lineas: p.lineas,
       fechaEntrega: p.fechaEntrega,

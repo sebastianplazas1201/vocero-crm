@@ -6,10 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+type ContactoDePedido = { id: string; nombre: string | null; telefono: string | null; principal: boolean };
+
 type PedidoDto = {
   id: string;
   numero: string;
   cliente: string;
+  lineas: string[];
+  entrega: string | null;
+  contactos: ContactoDePedido[];
   fechaEntrega: string | null;
   total: number;
   abono: number;
@@ -51,6 +56,9 @@ export function ConfirmarPedido({
   const [aviso, setAviso] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [leyendo, setLeyendo] = useState(false);
+  /** El pedido que se está editando; null = se está creando uno. */
+  const [editando, setEditando] = useState<PedidoDto | null>(null);
+  const [otros, setOtros] = useState<ContactoDePedido[]>([]);
 
   const inicial = useCallback(() => {
     const total = num(ficha.pedido_total);
@@ -76,6 +84,9 @@ export function ConfirmarPedido({
   /** En la bandeja: la IA lee el chat y llena el pedido; la ficha es el respaldo. */
   async function abrir() {
     const base = inicial();
+    setEditando(null);
+    setOtros([]);
+    setError(null);
     setF(base);
     setAbierto(true);
     if (!conversationId) return;
@@ -94,6 +105,50 @@ export function ConfirmarPedido({
       total: b.total ? String(Math.round(b.total)) : actual.total,
       abono: b.abono ? String(Math.round(b.abono)) : actual.abono || (b.total ? String(Math.round(b.total / 2)) : ""),
     }));
+  }
+
+  function editar(p: PedidoDto) {
+    setEditando(p);
+    setOtros(p.contactos.filter((c) => !c.principal));
+    setError(null);
+    setAviso(null);
+    setF({
+      cliente: p.cliente,
+      lineas: p.lineas.join("\n"),
+      fechaEntrega: p.fechaEntrega ?? "",
+      entrega: p.entrega ?? "",
+      total: String(p.total),
+      abono: String(p.abono),
+    });
+    setAbierto(true);
+  }
+
+  async function guardarEdicion(p: PedidoDto) {
+    setEnviando(true);
+    setError(null);
+    const res = await fetch(`/api/pedidos/${p.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...f,
+        total: Number(f.total || 0),
+        abono: Number(f.abono || 0),
+        fechaEntrega: f.fechaEntrega || undefined,
+        entrega: f.entrega || undefined,
+        otrosContactos: otros.map((c) => c.id),
+      }),
+    }).catch(() => null);
+    setEnviando(false);
+    if (!res?.ok) {
+      const j = await res?.json().catch(() => null);
+      setError(j?.error?.message ?? "No se pudo actualizar el pedido");
+      return;
+    }
+    setAviso(`Pedido ${p.numero} actualizado. No se le escribió al cliente.`);
+    setAbierto(false);
+    setEditando(null);
+    void cargar();
+    onDone?.();
   }
 
   async function guardar() {
@@ -129,7 +184,11 @@ export function ConfirmarPedido({
 
   async function enviar(id: string) {
     setError(null);
-    const res = await fetch(`/api/pedidos/${id}/enviar`, { method: "POST" }).catch(() => null);
+    const res = await fetch(`/api/pedidos/${id}/enviar`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ conversationId }),
+    }).catch(() => null);
     const j = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
     if (!res?.ok) {
       setError(j?.error?.message ?? "No se pudo enviar");
@@ -168,6 +227,11 @@ export function ConfirmarPedido({
                   {pesos(p.total)} · abono {pesos(p.abono)}
                   {p.enviado ? " · enviado" : " · NO enviado"}
                 </span>
+                {p.contactos.length > 1 && (
+                  <span className="block text-[12px] text-text-3">
+                    Clientes: {p.contactos.map((c) => c.nombre ?? c.telefono ?? "sin nombre").join(" y ")}
+                  </span>
+                )}
               </a>
               {!p.enviado && conversationId && (
                 <button
@@ -179,6 +243,9 @@ export function ConfirmarPedido({
                   Enviar al cliente
                 </button>
               )}
+              <button onClick={() => editar(p)} className="text-[12px] text-text-3 hover:text-foreground" aria-label={`Editar pedido ${p.numero}`}>
+                Editar
+              </button>
               <button onClick={() => void borrar(p.id)} className="text-[12px] text-text-3 hover:text-foreground" aria-label={`Eliminar pedido ${p.numero}`}>
                 Eliminar
               </button>
@@ -194,6 +261,7 @@ export function ConfirmarPedido({
         </Button>
       ) : (
         <div className="space-y-2">
+          {editando && <p className="text-[13px] font-[650]">Editar pedido {editando.numero}</p>}
           {leyendo && <p className="text-[12px] text-text-3">Leyendo el pedido del chat…</p>}
           {campo("cliente", "Nombre del cliente")}
           <label className="block text-[12px] text-text-3">
@@ -206,21 +274,107 @@ export function ConfirmarPedido({
             {campo("total", "Total", { inputMode: "numeric" })}
             {campo("abono", "Abono recibido", { inputMode: "numeric" })}
           </div>
-          <label className="flex items-center gap-2 text-[12px] text-text-2">
-            <input type="checkbox" checked={enviarWa} onChange={(e) => setEnviarWa(e.target.checked)} />
-            Enviar la confirmación al cliente por WhatsApp
-          </label>
+          {editando ? (
+            <OtrosClientes
+              principal={editando.contactos.find((c) => c.principal) ?? null}
+              otros={otros}
+              onChange={setOtros}
+            />
+          ) : (
+            <label className="flex items-center gap-2 text-[12px] text-text-2">
+              <input type="checkbox" checked={enviarWa} onChange={(e) => setEnviarWa(e.target.checked)} />
+              Enviar la confirmación al cliente por WhatsApp
+            </label>
+          )}
           {error && <p className="text-[12px] text-red-500">{error}</p>}
           <div className="flex gap-2 pt-1">
-            <Button size="sm" disabled={enviando || !f.cliente || !f.lineas || !f.total} onClick={() => void guardar()}>
-              {enviando ? "Guardando…" : enviarWa ? "Confirmar y enviar" : "Guardar pedido"}
+            <Button size="sm" disabled={enviando || !f.cliente || !f.lineas || !f.total} onClick={() => void (editando ? guardarEdicion(editando) : guardar())}>
+              {enviando ? "Guardando…" : editando ? "Guardar cambios" : enviarWa ? "Confirmar y enviar" : "Guardar pedido"}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAbierto(false)}>
+            <Button size="sm" variant="ghost" onClick={() => { setAbierto(false); setEditando(null); }}>
               Cancelar
             </Button>
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+/** Más de un cliente con el mismo pedido: se busca por nombre o teléfono. */
+function OtrosClientes({
+  principal,
+  otros,
+  onChange,
+}: {
+  principal: ContactoDePedido | null;
+  otros: ContactoDePedido[];
+  onChange: (c: ContactoDePedido[]) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [hallados, setHallados] = useState<ContactoDePedido[]>([]);
+
+  useEffect(() => {
+    const texto = q.trim();
+    if (texto.length < 3) {
+      setHallados([]);
+      return;
+    }
+    let vigente = true;
+    const t = setTimeout(async () => {
+      const r = (await fetch(`/api/contacts?q=${encodeURIComponent(texto)}`)
+        .then((x) => (x.ok ? x.json() : null))
+        .catch(() => null)) as { contacts?: { id: string; name: string | null; phone: string | null }[] } | null;
+      if (!vigente) return;
+      setHallados((r?.contacts ?? []).slice(0, 6).map((c) => ({ id: c.id, nombre: c.name, telefono: c.phone, principal: false })));
+    }, 250);
+    return () => {
+      vigente = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  const puestos = new Set([principal?.id, ...otros.map((c) => c.id)]);
+  const libres = hallados.filter((c) => !puestos.has(c.id));
+  return (
+    <div className="text-[12px] text-text-3">
+      <p>Clientes con este pedido</p>
+      <ul className="mt-1 space-y-1">
+        {principal && <li className="text-text-2">{principal.nombre ?? principal.telefono} (hizo el pedido)</li>}
+        {otros.map((c) => (
+          <li key={c.id} className="flex items-center gap-2 text-text-2">
+            {c.nombre ?? c.telefono}
+            <button type="button" className="hover:text-foreground" onClick={() => onChange(otros.filter((o) => o.id !== c.id))}>
+              Quitar
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Input
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Agregar otro cliente: nombre o teléfono"
+        aria-label="Buscar otro cliente para este pedido"
+        className="mt-1"
+      />
+      {libres.length > 0 && (
+        <ul className="mt-1 rounded-md border">
+          {libres.map((c) => (
+            <li key={c.id}>
+              <button
+                type="button"
+                className="w-full px-2 py-1.5 text-left text-text-2 hover:bg-muted"
+                onClick={() => {
+                  onChange([...otros, c]);
+                  setQ("");
+                }}
+              >
+                {c.nombre ?? "Sin nombre"} · {c.telefono ?? "sin teléfono"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

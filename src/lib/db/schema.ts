@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -1438,6 +1439,30 @@ export const pedido = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("pedido_contacto_idx").on(t.organizationId, t.contactId, t.createdAt)]
+);
+
+/**
+ * Otros clientes ligados al mismo pedido (Carlos hizo el ARAXAO y Carol le
+ * sumó platos). El dueño sigue siendo `pedido.contact_id`: el monto cuenta ahí.
+ */
+export const pedidoContacto = pgTable(
+  "pedido_contacto",
+  {
+    pedidoId: text("pedido_id")
+      .notNull()
+      .references(() => pedido.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.pedidoId, t.contactId] }),
+    index("pedido_contacto_contacto_idx").on(t.organizationId, t.contactId),
+  ]
 );
 
 /** Notificaciones push (Web Push) de cada navegador / iPhone que las activó. */
