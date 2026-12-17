@@ -27,6 +27,11 @@ export function pedidaPorEquipo(conversationId: string, ahora = Date.now()): boo
   return true;
 }
 
+/** Cuándo se pulsó el botón, si sigue vigente. */
+export function pedidaDesde(conversationId: string, ahora = Date.now()): Date | null {
+  return pedidaPorEquipo(conversationId, ahora) ? new Date(registro.get(conversationId)! - VIGENCIA_MS) : null;
+}
+
 /**
  * Nea descarta los mensajes cuyo id ya leyó («dedup: … ya leí — quedan 0»). Si
  * el equipo le pide retomar, el mismo mensaje debe viajar con otro id. Sale del

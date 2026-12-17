@@ -218,6 +218,13 @@
       "when": 1796389048493,
       "tag": "0030_cerebro",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797538130548,
+      "tag": "0031_imagen_descripcion",
+      "breakpoints": true
     }
   ]
 }

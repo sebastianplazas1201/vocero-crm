@@ -4,6 +4,8 @@ import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { apiError, withAuth } from "@/lib/api";
 import { chatJson } from "@/lib/ai";
+import { textoDeMensaje } from "@/server/cerebro/contexto";
+import { leerImagenesPendientes } from "@/server/cerebro/leer-imagen";
 
 export const dynamic = "force-dynamic";
 
@@ -40,15 +42,18 @@ export const GET = withAuth(async (session, _req: Request, ctx: Params) => {
     .limit(1);
   if (!conv) return apiError(404, "not_found", "Conversación no encontrada");
 
+  // Un pedido puede venir en una foto (una confirmación reenviada, un comprobante).
+  await leerImagenesPendientes(session.organizationId, id);
   const filas = await db
-    .select({ direction: schema.message.direction, text: schema.message.text, type: schema.message.type })
+    .select({ direction: schema.message.direction, text: schema.message.text, type: schema.message.type, caption: schema.mediaAsset.caption, descripcion: schema.mediaAsset.descripcion })
     .from(schema.message)
+    .leftJoin(schema.mediaAsset, eq(schema.mediaAsset.id, schema.message.mediaAssetId))
     .where(scoped(schema.message.organizationId, session.organizationId, eq(schema.message.conversationId, id)))
     .orderBy(desc(schema.message.createdAt))
     .limit(80);
   const transcript = filas
     .reverse()
-    .map((m) => `${m.direction === "in" ? "CLIENTE" : "RESTAURANTE"}: ${m.text ?? `[${m.type}]`}`)
+    .map((m) => `${m.direction === "in" ? "CLIENTE" : "RESTAURANTE"}: ${textoDeMensaje(m)}`)
     .join("\n");
 
   const r = await chatJson(

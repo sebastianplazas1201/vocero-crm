@@ -488,6 +488,8 @@ export const mediaAsset = pgTable(
     fileName: text("file_name"),
     fileSize: integer("file_size"),
     caption: text("caption"),
+    /** Lo que se ve en una imagen del cliente, leído una vez por la IA (`cerebro/leer-imagen`). */
+    descripcion: text("descripcion"),
     /** location {latitude, longitude, name?, address?} o contacts (subset). */
     payload: jsonb("payload"),
     /** Ruta relativa dentro de MEDIA_DIR; NULL si aún no descargado o no aplica. */

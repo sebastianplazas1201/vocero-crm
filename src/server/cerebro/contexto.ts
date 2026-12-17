@@ -23,6 +23,20 @@ export function quienDijo(m: { direction: string; aiGenerated: boolean | null; o
   return "EQUIPO";
 }
 
+/** Un adjunto con todo lo que se sabe de él: lo que se ve y lo que escribió quien lo mandó. */
+export function textoDeMensaje(m: { text: string | null; type: string; caption?: string | null; descripcion?: string | null }): string {
+  const texto = m.text?.trim() || "";
+  if (m.type !== "image") return texto || m.caption?.trim() || `[${m.type}]`;
+  const pie = m.caption?.trim();
+  return [
+    m.descripcion ? `[imagen. Lo que se ve: ${m.descripcion}]` : "[imagen]",
+    pie ? `[texto que acompaña la imagen: ${pie}]` : "",
+    texto && texto !== pie ? texto : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function transcript(lineas: LineaChat[]): string {
   return lineas.map((l) => `[${hora(l.cuando)}] ${l.quien}: ${l.texto}`).join("\n");
 }
@@ -35,15 +49,18 @@ export async function lineasDeConversacion(organizationId: string, conversationI
       origin: schema.message.origin,
       text: schema.message.text,
       type: schema.message.type,
+      caption: schema.mediaAsset.caption,
+      descripcion: schema.mediaAsset.descripcion,
       createdAt: schema.message.createdAt,
     })
     .from(schema.message)
+    .leftJoin(schema.mediaAsset, eq(schema.mediaAsset.id, schema.message.mediaAssetId))
     .where(and(eq(schema.message.organizationId, organizationId), eq(schema.message.conversationId, conversationId)))
     .orderBy(desc(schema.message.createdAt))
     .limit(limite);
   return rows.reverse().map((m) => ({
     quien: quienDijo(m),
-    texto: (m.text?.trim() || `[${m.type}]`).slice(0, 1500),
+    texto: textoDeMensaje(m).slice(0, 1800),
     cuando: m.createdAt,
   }));
 }

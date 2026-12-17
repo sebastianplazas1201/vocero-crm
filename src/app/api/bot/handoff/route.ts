@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { apiError, parseBody } from "@/lib/api";
 import { requireBotKey, resolveInstanceOrg } from "@/server/bot/auth";
+import { pedidaDesde } from "@/server/dispatch/pedido-equipo";
 import { publish } from "@/server/events/bus";
 import { notificarAtencionHumana } from "@/server/push";
 import { clientePideUnaPersona, esFallaTecnica, toHandoffReason } from "@/server/bot/handoff";
@@ -60,6 +61,23 @@ export async function POST(req: Request) {
   if (!conv.handoffAt) {
     // Solo se pausa si el cliente pidió una persona (o está molesto) en lo
     // último que escribió. Un handoff sin esa evidencia es un error del modelo.
+    // Si el equipo ya le contestó después, o le pidió a Ana retomar, lo de
+    // antes quedó atendido y no la vuelve a pausar (Carol Bernal, 17 dic).
+    const [delEquipo] = await db
+      .select({ at: schema.message.createdAt })
+      .from(schema.message)
+      .where(
+        and(
+          eq(schema.message.conversationId, conv.id),
+          eq(schema.message.direction, "out"),
+          eq(schema.message.origin, "operator")
+        )
+      )
+      .orderBy(desc(schema.message.createdAt))
+      .limit(1);
+    const desde = new Date(
+      Math.max(Date.now() - 2 * 60 * 60 * 1000, delEquipo?.at.getTime() ?? 0, pedidaDesde(conv.id)?.getTime() ?? 0)
+    );
     const recientes = await db
       .select({ text: schema.message.text })
       .from(schema.message)
@@ -67,7 +85,7 @@ export async function POST(req: Request) {
         and(
           eq(schema.message.conversationId, conv.id),
           eq(schema.message.direction, "in"),
-          gt(schema.message.createdAt, new Date(Date.now() - 2 * 60 * 60 * 1000))
+          gt(schema.message.createdAt, desde)
         )
       )
       .orderBy(desc(schema.message.createdAt))
