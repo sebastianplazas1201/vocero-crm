@@ -55,6 +55,8 @@ describe("056 — qué dice", () => {
     expect(urlDeAvisoSegura("https://otro.sitio/inbox")).toBeNull();
     expect(urlDeAvisoSegura("//otro.sitio")).toBeNull();
     expect(urlDeAvisoSegura("/settings")).toBeNull();
+    expect(urlDeAvisoSegura("/settings/ai")).toBe("/settings/ai");
+    expect(urlDeAvisoSegura("/settings/ai/x")).toBeNull();
     expect(urlDeAvisoSegura(42)).toBeNull();
   });
 });
