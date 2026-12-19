@@ -1,5 +1,6 @@
 import { iniciarSeguimientos } from "@/server/seguimientos";
 import { iniciarAprendizajes } from "@/server/cerebro/aprendizajes";
+import { iniciarLecturaDeImagenes } from "@/server/cerebro/leer-imagen";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { mediaDirStatus } from "@/server/media-dir";
@@ -104,6 +105,7 @@ export function resumeDispatch(): void {
     void tanda();
     iniciarSeguimientos();
     iniciarAprendizajes();
+    iniciarLecturaDeImagenes();
     console.log(`[boot] despacho al cerebro activo → ${config.host}`);
     return;
   }

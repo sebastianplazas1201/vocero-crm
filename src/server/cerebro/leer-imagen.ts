@@ -50,6 +50,55 @@ export async function leerImagenesPendientes(organizationId: string, conversatio
   }
 }
 
+const CADA_MS = 5 * 60_000;
+const POR_BARRIDO = 20;
+const MAX_INTENTOS = 2;
+const intentos = new Map<string, number>();
+let barriendo = false;
+
+/**
+ * Lee también las imágenes que Ana no llegó a necesitar (chats que lleva el
+ * equipo, IA en pausa, historial), para que el buscador de la Bandeja las
+ * encuentre. De a una: no compite con las respuestas a clientes.
+ */
+export async function barrerImagenes(): Promise<void> {
+  if (barriendo) return;
+  barriendo = true;
+  try {
+    const filas = await getDb()
+      .select({ id: schema.mediaAsset.id, organizationId: schema.mediaAsset.organizationId })
+      .from(schema.mediaAsset)
+      .innerJoin(schema.message, eq(schema.message.mediaAssetId, schema.mediaAsset.id))
+      .innerJoin(schema.conversation, eq(schema.conversation.id, schema.message.conversationId))
+      .where(
+        and(
+          eq(schema.message.direction, "in"),
+          eq(schema.conversation.isTest, false),
+          eq(schema.mediaAsset.kind, "image"),
+          isNull(schema.mediaAsset.descripcion)
+        )
+      )
+      .orderBy(desc(schema.mediaAsset.createdAt))
+      .limit(500);
+    const pendientes = filas.filter((f) => (intentos.get(f.id) ?? 0) < MAX_INTENTOS).slice(0, POR_BARRIDO);
+    for (const f of pendientes) {
+      // Sin llave o en pausa no se gasta el intento: se retoma cuando vuelva.
+      if (!(await resolveAiProvider(f.organizationId)).ok) continue;
+      intentos.set(f.id, (intentos.get(f.id) ?? 0) + 1);
+      await leerUna(f.organizationId, f.id);
+    }
+  } catch (err) {
+    console.warn("[imagen] barrido:", err instanceof Error ? err.message : err);
+  } finally {
+    barriendo = false;
+  }
+}
+
+export function iniciarLecturaDeImagenes(): void {
+  setTimeout(() => void barrerImagenes(), 30_000).unref();
+  setInterval(() => void barrerImagenes(), CADA_MS).unref();
+}
+
 function leerUna(organizationId: string, assetId: string): Promise<void> {
   const ya = enCurso.get(assetId);
   if (ya) return ya;

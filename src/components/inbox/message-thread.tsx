@@ -377,6 +377,7 @@ export function MessageThread({
   notas = [],
   onBorrarNota,
   eventos = [],
+  irA = null,
 }: {
   messages: MessageDto[];
   /** 039: quién firma las citas del cliente. */
@@ -391,6 +392,8 @@ export function MessageThread({
   onBorrarNota?: (n: NotaDto) => void;
   /** 054 — Cambios de etapa y traspaso, intercalados por hora. */
   eventos?: EventoHiloDto[];
+  /** Mensaje al que llevar al abrir desde el buscador (objeto nuevo en cada clic). */
+  irA?: { messageId: string } | null;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // 045 — El hilo se queda abajo mientras crece (una foto o un audio que
@@ -423,12 +426,36 @@ export function MessageThread({
     []
   );
 
+  // Desde el buscador se abre en el mensaje encontrado. Notas, eventos y fotos
+  // llegan después y mueven el hilo: durante un momento se vuelve a centrar.
+  const centrado = useRef<{ destino: object; desde: number } | null>(null);
+  const centrarDestino = useCallback((): boolean => {
+    if (!irA) return false;
+    if (centrado.current?.destino === irA && Date.now() - centrado.current.desde > 2500) return false;
+    const el = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(irA.messageId)}"]`
+    );
+    if (!el) return false;
+    el.scrollIntoView({ block: "center" });
+    pegadoAbajo.current = false;
+    if (centrado.current?.destino !== irA) {
+      centrado.current = { destino: irA, desde: Date.now() };
+      setResaltado(irA.messageId);
+      if (resaltadoTimer.current) clearTimeout(resaltadoTimer.current);
+      resaltadoTimer.current = setTimeout(() => setResaltado(null), 3000);
+    }
+    return true;
+  }, [irA]);
+  const centrarRef = useRef(centrarDestino);
+  centrarRef.current = centrarDestino;
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (centrarDestino()) return;
     el.scrollTop = el.scrollHeight;
     pegadoAbajo.current = true;
-  }, [messages.length, notas.length, eventos.length, notice]);
+  }, [messages.length, notas.length, eventos.length, notice, centrarDestino]);
 
   // Sin esto, una conversación corta con una foto quedaba en el primer
   // mensaje: al bajar al final todavía cabía todo (scroll 0) y, cuando la foto
@@ -438,6 +465,7 @@ export function MessageThread({
     const contenido = contenidoRef.current;
     if (!el || !contenido || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
+      if (centrarRef.current()) return;
       if (pegadoAbajo.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(contenido);

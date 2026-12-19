@@ -215,6 +215,8 @@ export function InboxClient({
   // 056 — Al tocar un aviso del sistema: /inbox?conversation=<id>. Se aplica
   // una vez por aviso; si no, cada refresco de la lista volvería a saltar ahí.
   const conversationParam = searchParams.get("conversation");
+  // Desde el buscador: el mensaje donde apareció lo buscado.
+  const [irA, setIrA] = useState<{ messageId: string } | null>(null);
   const [pedida, setPedida] = useState<string | null>(null);
   useEffect(() => setPedida(conversationParam), [conversationParam]);
   useEffect(() => {
@@ -473,7 +475,10 @@ export function InboxClient({
           conversations={conversations}
           channels={channels}
           selectedId={selectedId}
-          onSelect={select}
+          onSelect={(id, messageId) => {
+            select(id);
+            setIrA(messageId ? { messageId } : null);
+          }}
           onSeeded={() => void refetchConversations()}
         />
       </section>
@@ -589,6 +594,7 @@ export function InboxClient({
               }}
             >
               <MessageThread
+                irA={irA}
                 messages={thread}
                 notas={notas}
                 eventos={eventos}

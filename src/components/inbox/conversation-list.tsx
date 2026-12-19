@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Clock3, Inbox, Megaphone, SlidersHorizontal, Search, Sparkles, UserRound, X } from "lucide-react";
+import { Clock3, FileText, ImageIcon, Inbox, Megaphone, SlidersHorizontal, Search, Sparkles, UserRound, X } from "lucide-react";
 import type { ConversationDto } from "@/lib/types";
 import { etiquetaDeOrigen, titularDeOrigen } from "@/lib/anuncios";
 import { CHANNEL_LABEL, type Channel } from "@/lib/channels";
 import { ChannelBadge } from "@/components/channel-badge";
-import { matchesQuery } from "@/lib/search";
+import { matchesQuery, MIN_BUSQUEDA_MENSAJES, resaltar } from "@/lib/search";
+import type { Hallazgo } from "@/server/inbox/buscar";
 import { cn } from "@/lib/utils";
 import { ContactAvatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
@@ -92,7 +93,8 @@ export function ConversationList({
   /** Canales encendidos en esta instancia (ADR-001). */
   channels: readonly Channel[];
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  /** Con `messageId`, se abre en ese mensaje (viene del buscador). */
+  onSelect: (id: string, messageId?: string | null) => void;
   onSeeded: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -166,19 +168,47 @@ export function ConversationList({
     if (typed) setQuery(typed);
   }, []);
 
+  // Se busca dentro de los chats cuando se deja de teclear.
+  const [hallazgos, setHallazgos] = useState<{ query: string; lista: Hallazgo[]; fallo?: boolean } | null>(null);
+  const buscaDentro = query.trim().length >= MIN_BUSQUEDA_MENSAJES;
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < MIN_BUSQUEDA_MENSAJES) return;
+    const control = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/conversations/buscar?q=${encodeURIComponent(q)}`, { signal: control.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const { hallazgos: lista } = (await res.json()) as { hallazgos: Hallazgo[] };
+        setHallazgos({ query: q, lista });
+      } catch {
+        if (!control.signal.aborted) setHallazgos({ query: q, lista: [], fallo: true });
+      }
+    }, 250);
+    return () => {
+      clearTimeout(t);
+      control.abort();
+    };
+  }, [query]);
+
   const loading = conversationsProp === null;
   const conversations = conversationsProp ?? [];
-  // Solo NOMBRE y TELÉFONO, como cualquier filtro de contactos. Antes también
-  // miraba el preview, y como el agente nombra al dueño en sus propios
-  // mensajes, buscar ese nombre devolvía media bandeja. Encima era una
-  // búsqueda de mensajes a medias: solo el último de cada hilo, no el historial.
-  const searched = conversations.filter(
-    (c) =>
-      matchesQuery(query, {
-        text: [c.contact.name],
-        phone: c.contact.phone,
-      }) && (stage === "all" || c.stageName === stage)
+  // Primero quien coincide por NOMBRE o TELÉFONO; después, aparte, los chats
+  // donde lo buscado está en un mensaje, una imagen o una factura. Separados
+  // porque el agente nombra al dueño en sus mensajes: mezclados, buscar ese
+  // nombre enterraba al contacto entre media bandeja.
+  const enEtapa = conversations.filter((c) => stage === "all" || c.stageName === stage);
+  const porNombre = enEtapa.filter((c) => matchesQuery(query, { text: [c.contact.name], phone: c.contact.phone }));
+  const nombres = new Set(porNombre.map((c) => c.id));
+  const porContenido = new Map(
+    (hallazgos?.query === query.trim() ? hallazgos.lista : [])
+      .filter((h) => !nombres.has(h.conversationId))
+      .map((h) => [h.conversationId, h])
   );
+  const searched = porContenido.size
+    ? [...porNombre, ...enEtapa.filter((c) => porContenido.has(c.id))]
+    : porNombre;
+  const buscando = buscaDentro && hallazgos?.query !== query.trim();
   // La bandeja elegida es el filtro de AFUERA: "Todas" y "No leídas" cuentan
   // dentro de ella, no sobre la suma de los dos canales.
   const inInbox =
@@ -232,7 +262,7 @@ export function ConversationList({
           <Search className="h-4 w-4 shrink-0 text-text-3" strokeWidth={1.7} />
           <input
             ref={inputRef}
-            placeholder="Buscar por nombre o teléfono…"
+            placeholder="Buscar nombre, mensaje o factura…"
             aria-label="Buscar conversación"
             defaultValue=""
             onChange={(e) => setQuery(e.target.value)}
@@ -429,17 +459,28 @@ export function ConversationList({
             nFiltros === 0 &&
             !conversations.some((c) => c.channel === inbox)
               ? `Nadie ha escrito por ${CHANNEL_LABEL[inbox]} todavía.`
-              : "Sin resultados para este filtro."}
+              : buscando
+                ? "Buscando en los mensajes…"
+                : hallazgos?.fallo && buscaDentro
+                  ? "No se pudo buscar en los mensajes. Intenta de nuevo."
+                  : "Sin resultados para este filtro."}
           </p>
         ) : (
           <ul>
-            {visible.map((c) => {
+            {visible.map((c, i) => {
+              const hallazgo = porContenido.get(c.id);
+              const abreGrupo = hallazgo && (i === 0 || !porContenido.has(visible[i - 1]!.id));
               const unread = c.unreadCount > 0;
               const active = selectedId === c.id;
               return (
                 <li key={c.id} className="relative border-b border-border">
+                  {abreGrupo && (
+                    <p className="border-b border-border bg-subtle px-4 py-1.5 text-[11px] font-semibold text-text-2">
+                      En mensajes, imágenes y facturas
+                    </p>
+                  )}
                   <button
-                    onClick={() => onSelect(c.id)}
+                    onClick={() => onSelect(c.id, hallazgo?.messageId)}
                     // 055 — Cuál está abierta, para Alt+J/K y los lectores de pantalla.
                     aria-current={active ? "true" : undefined}
                     className={cn(
@@ -484,6 +525,7 @@ export function ConversationList({
                           )}
                         >
                           {(() => {
+                            if (hallazgo) return <Encontrado hallazgo={hallazgo} query={query} />;
                             // 051 — Como WhatsApp: lo que quedó a medias se ve.
                             const borrador = leerBorrador("responder", c.id);
                             return borrador ? (
@@ -559,9 +601,39 @@ export function ConversationList({
             })}
           </ul>
         )}
+        {buscaDentro && visible.length > 0 && (buscando || hallazgos?.fallo) && (
+          <p className="p-4 text-center text-xs text-text-3">
+            {buscando ? "Buscando en los mensajes…" : "No se pudo buscar en los mensajes. Intenta de nuevo."}
+          </p>
+        )}
       </div>
       </div>
     </div>
+  );
+}
+
+/** Dónde apareció lo buscado, en lugar del último mensaje. */
+function Encontrado({ hallazgo, query }: { hallazgo: Hallazgo; query: string }) {
+  const Icono = hallazgo.fuente === "factura" ? FileText : hallazgo.fuente === "imagen" ? ImageIcon : null;
+  return (
+    <>
+      {Icono && (
+        <Icono
+          className="mr-1 inline h-3.5 w-3.5 align-[-2px]"
+          strokeWidth={1.8}
+          aria-label={hallazgo.fuente === "factura" ? "Factura" : "Imagen"}
+        />
+      )}
+      {resaltar(hallazgo.fragmento, query).map((p, i) =>
+        p.coincide ? (
+          <mark key={i} className="rounded-[3px] bg-brand-soft px-0.5 font-semibold text-foreground">
+            {p.texto}
+          </mark>
+        ) : (
+          <span key={i}>{p.texto}</span>
+        )
+      )}
+    </>
   );
 }
 
