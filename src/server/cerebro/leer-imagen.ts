@@ -123,7 +123,9 @@ async function leer(organizationId: string, assetId: string): Promise<void> {
     headers: { Authorization: `Bearer ${r.provider.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: r.provider.model,
-      max_tokens: 500,
+      // El modelo razona antes de escribir y eso también cuenta: con 500, una
+      // de cada tres imágenes volvía vacía.
+      max_tokens: 4000,
       messages: [
         {
           role: "user",
@@ -141,9 +143,9 @@ async function leer(organizationId: string, assetId: string): Promise<void> {
     if (r.provider.source === "org") await marcarEstadoPorRespuesta(organizationId, res.status, detalle).catch(() => {});
     throw new Error(`proveedor respondió ${res.status}`);
   }
-  const json = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+  const json = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: unknown } }[] };
   const texto = json.choices?.[0]?.message?.content;
-  if (typeof texto !== "string" || !texto.trim()) throw new Error("respuesta sin texto");
+  if (typeof texto !== "string" || !texto.trim()) throw new Error(`respuesta sin texto (${json.choices?.[0]?.finish_reason ?? "sin motivo"})`);
   await getDb()
     .update(schema.mediaAsset)
     .set({ descripcion: texto.replace(/\s+/g, " ").trim().slice(0, 1200), updatedAt: new Date() })
