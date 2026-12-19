@@ -2,6 +2,7 @@ import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { conversacionesPedidas, pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 import { getDb, schema } from "@/lib/db";
 import { lineasDeConversacion, transcript } from "@/server/cerebro/contexto";
+import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { leerImagenesPendientes, pedidosCitados } from "@/server/cerebro/leer-imagen";
 import { extraerRefChat } from "@/server/cerebro/ref-chat";
 
@@ -109,7 +110,10 @@ export async function conChatCompleto(organizationId: string, crudo: string): Pr
     cuerpo.messages = mensajes;
     const conversationId = ref ?? (await conversacionDeLaPeticion(organizationId, crudo).catch(() => null));
     if (conversationId) {
-      await leerImagenesPendientes(organizationId, conversationId);
+      await Promise.all([
+        leerImagenesPendientes(organizationId, conversationId),
+        leerAudiosPendientes(organizationId, conversationId),
+      ]);
       const lineas = await lineasDeConversacion(organizationId, conversationId, 80).catch(() => []);
       if (lineas.length) partes.push(bloqueDeContexto(transcript(lineas)));
       const deImagenes = lineas.filter((l) => l.quien === "CLIENTE" && l.texto.startsWith("[imagen")).map((l) => l.texto);

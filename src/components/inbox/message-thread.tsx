@@ -161,7 +161,16 @@ function MediaBlock({ media }: { media: MessageMediaDto }) {
     );
   }
   if (media.kind === "audio") {
-    return <AudioPlayer src={src} />;
+    return (
+      <span className="block">
+        <AudioPlayer src={src} />
+        {media.transcripcion && (
+          <span className="mt-1.5 block max-w-[320px] whitespace-pre-wrap break-words text-[13px] text-text-2">
+            {media.transcripcion}
+          </span>
+        )}
+      </span>
+    );
   }
   // document
   return (

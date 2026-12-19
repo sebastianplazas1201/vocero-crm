@@ -3,6 +3,7 @@ import { chatCompletionsUrl } from "@/lib/ai/presets";
 import { resolveAiProvider } from "@/lib/ai/provider";
 import { getDb, schema } from "@/lib/db";
 import { marcarEstadoPorRespuesta } from "@/server/ai/credentials";
+import { barrerAudios } from "@/server/cerebro/leer-audio";
 import { ensureAssetAvailable, leerAdjunto } from "@/server/whatsapp/media";
 
 /**
@@ -64,6 +65,7 @@ let barriendo = false;
 export async function barrerImagenes(): Promise<void> {
   if (barriendo) return;
   barriendo = true;
+  await barrerAudios().catch((err) => console.warn("[audio] barrido:", err instanceof Error ? err.message : err));
   try {
     const filas = await getDb()
       .select({ id: schema.mediaAsset.id, organizationId: schema.mediaAsset.organizationId })
@@ -144,6 +146,8 @@ async function leer(organizationId: string, assetId: string): Promise<void> {
     throw new Error(`proveedor respondió ${res.status}`);
   }
   const json = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: unknown } }[] };
+  // A medias no sirve: un comprobante sin el valor se guardaría como leído.
+  if (json.choices?.[0]?.finish_reason === "length") throw new Error("respuesta cortada");
   const texto = json.choices?.[0]?.message?.content;
   if (typeof texto !== "string" || !texto.trim()) throw new Error(`respuesta sin texto (${json.choices?.[0]?.finish_reason ?? "sin motivo"})`);
   await getDb()

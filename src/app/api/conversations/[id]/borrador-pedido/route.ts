@@ -5,6 +5,7 @@ import { scoped } from "@/lib/db/tenant";
 import { apiError, withAuth } from "@/lib/api";
 import { chatJson } from "@/lib/ai";
 import { textoDeMensaje } from "@/server/cerebro/contexto";
+import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { leerImagenesPendientes } from "@/server/cerebro/leer-imagen";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +44,7 @@ export const GET = withAuth(async (session, _req: Request, ctx: Params) => {
   if (!conv) return apiError(404, "not_found", "Conversación no encontrada");
 
   // Un pedido puede venir en una foto (una confirmación reenviada, un comprobante).
-  await leerImagenesPendientes(session.organizationId, id);
+  await Promise.all([leerImagenesPendientes(session.organizationId, id), leerAudiosPendientes(session.organizationId, id)]);
   const filas = await db
     .select({ direction: schema.message.direction, text: schema.message.text, type: schema.message.type, caption: schema.mediaAsset.caption, descripcion: schema.mediaAsset.descripcion })
     .from(schema.message)

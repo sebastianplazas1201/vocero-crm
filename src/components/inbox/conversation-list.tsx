@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Clock3, FileText, ImageIcon, Inbox, Megaphone, SlidersHorizontal, Search, Sparkles, UserRound, X } from "lucide-react";
+import { Clock3, FileText, ImageIcon, Inbox, Megaphone, Mic, SlidersHorizontal, Search, Sparkles, UserRound, X } from "lucide-react";
 import type { ConversationDto } from "@/lib/types";
 import { etiquetaDeOrigen, titularDeOrigen } from "@/lib/anuncios";
 import { CHANNEL_LABEL, type Channel } from "@/lib/channels";
@@ -476,7 +476,7 @@ export function ConversationList({
                 <li key={c.id} className="relative border-b border-border">
                   {abreGrupo && (
                     <p className="border-b border-border bg-subtle px-4 py-1.5 text-[11px] font-semibold text-text-2">
-                      En mensajes, imágenes y facturas
+                      En mensajes, audios, imágenes y facturas
                     </p>
                   )}
                   <button
@@ -614,14 +614,15 @@ export function ConversationList({
 
 /** Dónde apareció lo buscado, en lugar del último mensaje. */
 function Encontrado({ hallazgo, query }: { hallazgo: Hallazgo; query: string }) {
-  const Icono = hallazgo.fuente === "factura" ? FileText : hallazgo.fuente === "imagen" ? ImageIcon : null;
+  const Icono = { factura: FileText, imagen: ImageIcon, audio: Mic, mensaje: null }[hallazgo.fuente];
+  const etiqueta = { factura: "Factura", imagen: "Imagen", audio: "Nota de voz", mensaje: "" }[hallazgo.fuente];
   return (
     <>
       {Icono && (
         <Icono
           className="mr-1 inline h-3.5 w-3.5 align-[-2px]"
           strokeWidth={1.8}
-          aria-label={hallazgo.fuente === "factura" ? "Factura" : "Imagen"}
+          aria-label={etiqueta}
         />
       )}
       {resaltar(hallazgo.fragmento, query).map((p, i) =>

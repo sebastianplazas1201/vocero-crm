@@ -4,13 +4,13 @@ import { digitsOnly, fragmentoCon, MIN_BUSQUEDA_MENSAJES, terminos } from "@/lib
 
 /**
  * Buscar DENTRO de los chats: mensajes, lo que dicen las imágenes
- * (`media_asset.descripcion`) y las facturas. El nombre de Jorge no estaba en
+ * y los audios (`media_asset.descripcion`) y las facturas. El nombre de Jorge no estaba en
  * ningún contacto: estaba en un mensaje y en la factura del chat de Caris.
  */
 
 export type Hallazgo = {
   conversationId: string;
-  fuente: "factura" | "imagen" | "mensaje";
+  fuente: "factura" | "imagen" | "audio" | "mensaje";
   fragmento: string;
   /** El mensaje al que saltar; null si la factura no se envió por el chat. */
   messageId: string | null;
@@ -99,7 +99,7 @@ export async function buscarEnChats(organizationId: string, query: string): Prom
     const textos = [m.text, m.caption, m.descripcion, m.file_name].filter((t): t is string => Boolean(t));
     salida.set(m.conversation_id, {
       conversationId: m.conversation_id,
-      fuente: deImagen ? "imagen" : "mensaje",
+      fuente: deImagen ? "imagen" : m.kind === "audio" ? "audio" : "mensaje",
       fragmento: fragmentoCon([...new Set(textos)].join(" · "), query),
       messageId: m.id,
       total: m.total,

@@ -1,4 +1,5 @@
 import { pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
+import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
@@ -30,19 +31,24 @@ import { windowMsFor } from "@/server/channels/capabilities";
 export const TIMEOUT_ENTREGA_MS = 20_000;
 
 /**
- * Una nota de voz no viaja al cerebro (no la entiende y fallaba): va como un
- * aviso de texto. La escucha una persona del equipo.
+ * El cerebro no entiende audio: una nota de voz viaja como texto, transcrita.
+ * Si no se pudo transcribir va un aviso, y la escucha una persona del equipo.
  */
-function sinAudio<T extends { type: string; text: string | null; waMediaId: string | null; assetId: string | null }>(m: T): T {
+export function sinAudio<
+  T extends { type: string; text: string | null; waMediaId: string | null; assetId: string | null; descripcion: string | null },
+>(m: T): T {
   if (m.type !== "audio") return m;
   return {
     ...m,
     type: "text",
-    text: "[El cliente envió una nota de voz. Una persona del equipo la escucha; no la menciones ni digas que no puedes oírla.]",
+    text: m.descripcion ? `[Nota de voz del cliente, transcrita] ${m.descripcion}` : "[El cliente envió una nota de voz. Una persona del equipo la escucha; no la menciones ni digas que no puedes oírla.]",
     waMediaId: null,
     assetId: null,
   };
 }
+
+/** Algo que Ana puede leer: todo, menos una nota de voz sin transcribir. */
+const legible = (m: { type: string; descripcion: string | null }) => m.type !== "audio" || Boolean(m.descripcion);
 
 /** Cuántos mensajes hacia atrás se mira para delimitar la ráfaga. */
 const VENTANA_DE_MENSAJES = 20;
@@ -64,6 +70,7 @@ function columnasDelMensaje() {
     fileName: schema.mediaAsset.fileName,
     payload: schema.mediaAsset.payload,
     assetId: schema.mediaAsset.id,
+    descripcion: schema.mediaAsset.descripcion,
   };
 }
 
@@ -121,6 +128,8 @@ export async function rafagaDe(
   debidos: readonly string[] = []
 ): Promise<MensajeParaEvento[]> {
   const db = getDb();
+  // Normalmente ya está en curso desde que llegó el audio: aquí se espera.
+  await leerAudiosPendientes(organizationId, conversationId);
   const filas = await db
     .select(columnasDelMensaje())
     .from(schema.message)
@@ -143,10 +152,10 @@ export async function rafagaDe(
     (idx, m, i) => (m.direction === "out" ? i : idx),
     -1
   );
-  const rafaga = ordenados
-    .slice(ultimaSalida + 1)
-    .filter((m) => m.direction === "in")
-    .map(sinAudio);
+  const sinResponder = ordenados.slice(ultimaSalida + 1).filter((m) => m.direction === "in");
+  // Solo audios que no se pudieron transcribir: no hay nada que Ana pueda
+  // contestar. El equipo ya quedó avisado (`despacharAlCerebro`).
+  const rafaga = sinResponder.some(legible) ? sinResponder.map(sinAudio) : [];
 
   const enRafaga = new Set(rafaga.map((m) => m.id));
   const faltan = [...new Set(debidos)].filter((id) => !enRafaga.has(id));
@@ -186,7 +195,7 @@ export async function rafagaDe(
     .orderBy(schema.message.createdAt);
   // Los atrasados son, por definición, anteriores al último saliente; la
   // ráfaga, posterior. Concatenar ya los deja en orden.
-  return [...atrasados.map(sinAudio), ...rafaga].map(paraEvento);
+  return [...atrasados.filter(legible).map(sinAudio), ...rafaga].map(paraEvento);
 }
 
 /**

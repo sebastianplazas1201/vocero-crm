@@ -26,6 +26,7 @@ export function quienDijo(m: { direction: string; aiGenerated: boolean | null; o
 /** Un adjunto con todo lo que se sabe de él: lo que se ve y lo que escribió quien lo mandó. */
 export function textoDeMensaje(m: { text: string | null; type: string; caption?: string | null; descripcion?: string | null }): string {
   const texto = m.text?.trim() || "";
+  if (m.type === "audio") return m.descripcion ? `[nota de voz, transcrita: ${m.descripcion}]` : texto || "[nota de voz sin transcribir]";
   if (m.type !== "image") return texto || m.caption?.trim() || `[${m.type}]`;
   const pie = m.caption?.trim();
   return [

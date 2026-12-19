@@ -1,4 +1,5 @@
 import { and, desc, eq, gt } from "drizzle-orm";
+import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { getDb, schema } from "@/lib/db";
 import { despachoActivo } from "@/server/brains/config";
 import { windowMsFor } from "@/server/channels/capabilities";
@@ -54,21 +55,28 @@ export async function anaRespondeAhora(organizationId: string, conversationId: s
   // Lo que se le entrega: lo que el cliente dejó sin respuesta; si lo último
   // lo escribió el equipo, la última ráfaga del cliente. Ana igual lee el chat
   // completo (lo agrega el proxy) y sigue desde donde va.
+  await leerAudiosPendientes(organizationId, conversationId);
   const recientes = await db
-    .select({ id: schema.message.id, type: schema.message.type, direction: schema.message.direction })
+    .select({
+      id: schema.message.id,
+      type: schema.message.type,
+      direction: schema.message.direction,
+      descripcion: schema.mediaAsset.descripcion,
+    })
     .from(schema.message)
+    .leftJoin(schema.mediaAsset, eq(schema.mediaAsset.id, schema.message.mediaAssetId))
     .where(eq(schema.message.conversationId, conversationId))
     .orderBy(desc(schema.message.createdAt))
     .limit(40);
   const primeraEntrante = recientes.findIndex((m) => m.direction === "in");
   if (primeraEntrante === -1) return { estado: "sin_mensajes" };
-  const rafaga: { id: string; type: string }[] = [];
+  const rafaga: { id: string; type: string; descripcion: string | null }[] = [];
   for (const m of recientes.slice(primeraEntrante)) {
     if (m.direction !== "in") break;
     rafaga.push(m);
     if (rafaga.length >= 5) break;
   }
-  const legibles = rafaga.filter((m) => m.type !== "audio").reverse();
+  const legibles = rafaga.filter((m) => m.type !== "audio" || m.descripcion).reverse();
   if (!legibles.length) return { estado: "solo_audio" };
   if (!isWindowOpen(conv.lastInboundAt, new Date(), windowMsFor(conv.channel))) return { estado: "ventana_cerrada" };
 

@@ -1,4 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
+import { transcribirAudio } from "@/server/cerebro/leer-audio";
 import { marcarAlerta, notaDelSistema } from "@/server/marcas-agente";
 import { getDb, schema } from "@/lib/db";
 import { encolarDespacho } from "@/server/dispatch/outbox";
@@ -53,21 +54,17 @@ export async function despacharAlCerebro(
       .limit(1);
     if (!perfil?.enabled) return;
 
-    // Notas de voz: el cerebro no las entiende (daba «error del proveedor de
-    // IA»). Se avisa al equipo para que la escuche y la IA sigue con el
-    // siguiente mensaje escrito.
+    // Notas de voz: se transcriben mientras corre la ventana del despacho, que
+    // se encola ya mismo para que se agrupen con lo que el cliente escriba. Si
+    // no se puede, se avisa al equipo para que la escuche.
     const [msg] = await getDb()
-      .select({ type: schema.message.type })
+      .select({ type: schema.message.type, assetId: schema.message.mediaAssetId })
       .from(schema.message)
       .where(eq(schema.message.id, messageId))
       .limit(1);
-    if (msg?.type === "audio") {
-      await notaDelSistema(
-        organizationId,
-        conversationId,
-        "🎙️ El cliente envió una nota de voz: escúchala y respóndele. Ana sigue con el próximo mensaje escrito."
-      );
-      await marcarAlerta(organizationId, conversationId, "Nota de voz: escúchala y respóndele");
+    const transcripcion = msg?.type === "audio" && msg.assetId ? transcribirAudio(organizationId, msg.assetId) : null;
+    if (msg?.type === "audio" && !msg.assetId) {
+      await avisarAudioSinLeer(organizationId, conversationId);
       return;
     }
 
@@ -82,9 +79,20 @@ export async function despacharAlCerebro(
     iniciarWorker();
     // Que despierte justo cuando la ventana venza, no en su siguiente barrido.
     programarTanda(notBefore);
+
+    if (transcripcion && !(await transcripcion)) await avisarAudioSinLeer(organizationId, conversationId);
   } catch (err) {
     console.error("[despacho] no se pudo encolar el turno:", err);
   }
+}
+
+async function avisarAudioSinLeer(organizationId: string, conversationId: string): Promise<void> {
+  await notaDelSistema(
+    organizationId,
+    conversationId,
+    "🎙️ No se pudo transcribir la nota de voz del cliente: escúchala y respóndele. Ana sigue con el próximo mensaje."
+  );
+  await marcarAlerta(organizationId, conversationId, "Nota de voz sin transcribir: escúchala y respóndele");
 }
 
 /** 12 h sin que le hayamos escrito = la conversación (re)empieza. */

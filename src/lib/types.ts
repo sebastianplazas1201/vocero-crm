@@ -75,6 +75,8 @@ export type MessageMediaDto = {
   fetchStatus: "available" | "pending" | "failed";
   /** location {latitude, longitude, name?, address?} / contacts (subset). */
   payload: unknown;
+  /** Lo que dice una nota de voz, transcrito. */
+  transcripcion?: string | null;
 };
 
 export type MessageDto = {

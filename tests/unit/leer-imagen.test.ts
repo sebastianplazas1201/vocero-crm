@@ -9,7 +9,8 @@ describe("imágenes del cliente en el contexto de Ana", () => {
     expect(t).toContain("Pedido ARAXAO");
     expect(t).toContain("Listo, Carlos");
     expect(textoDeMensaje({ type: "image", text: "foto", caption: "foto" })).toBe("[imagen] [texto que acompaña la imagen: foto]");
-    expect(textoDeMensaje({ type: "audio", text: null })).toBe("[audio]");
+    expect(textoDeMensaje({ type: "audio", text: null })).toBe("[nota de voz sin transcribir]");
+    expect(textoDeMensaje({ type: "audio", text: null, descripcion: "Para el 24" })).toBe("[nota de voz, transcrita: Para el 24]");
     expect(textoDeMensaje({ type: "text", text: "hola" })).toBe("hola");
   });
 

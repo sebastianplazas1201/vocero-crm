@@ -628,6 +628,8 @@ export function serializeMessage(
           caption: media.caption,
           fetchStatus: media.fetchStatus,
           payload: media.payload,
+          /** Lo que dice una nota de voz (`cerebro/leer-audio`). */
+          transcripcion: media.kind === "audio" ? (media.descripcion ?? null) : null,
         }
       : null,
     /** 039: se le puede responder citando (tiene id en la plataforma). */
