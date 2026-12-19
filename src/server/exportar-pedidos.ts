@@ -140,7 +140,19 @@ export function conLigados(
   return [celular ?? (telefono ? `+${telefono}` : null), ...otros].filter(Boolean).join(" / ");
 }
 
-export async function filasExport(organizationId: string): Promise<FilaExport[]> {
+/** Lo que además necesita la auditoría en Excel. */
+export type FilaPedido = FilaExport & {
+  id: string;
+  contactId: string;
+  creado: Date;
+  enviado: boolean;
+  otrosClientes: string[];
+};
+
+export async function filasExport(
+  organizationId: string,
+  { conImagen = true }: { conImagen?: boolean } = {}
+): Promise<FilaPedido[]> {
   const rows = await getDb()
     .select({ p: schema.pedido, telefono: schema.contact.phone, ficha: schema.contact.ficha })
     .from(schema.pedido)
@@ -152,7 +164,7 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
     .from(schema.pedidoContacto)
     .innerJoin(schema.contact, eq(schema.contact.id, schema.pedidoContacto.contactId))
     .where(eq(schema.pedidoContacto.organizationId, organizationId));
-  const filas: FilaExport[] = [];
+  const filas: FilaPedido[] = [];
   for (const { p, telefono, ficha } of rows) {
     const f = (ficha ?? {}) as Record<string, unknown>;
     const textos = p.conversationId
@@ -165,17 +177,25 @@ export async function filasExport(organizationId: string): Promise<FilaExport[]>
       : [];
     const deFicha = typeof f.pedido_celular === "string" ? [f.pedido_celular] : [];
     const celulares = celularesEnTextos([...deFicha, ...textos]);
-    const png = await readMediaFile(organizationId, p.imagenId).catch(() => null);
+    const png = conImagen ? await readMediaFile(organizationId, p.imagenId).catch(() => null) : null;
+    const suyos = ligados.filter((l) => l.pedidoId === p.id);
     filas.push({
+      id: p.id,
+      contactId: p.contactId,
+      creado: p.createdAt,
+      enviado: p.enviadoAt !== null,
+      otrosClientes: suyos.map((l) => l.nombre?.trim() || (l.telefono ? `+${l.telefono}` : "Sin nombre")),
       cliente: p.cliente,
       numero: p.numero,
       telefono: telefono ? `+${telefono}` : null,
       celular: conLigados(
         celulares.length ? celulares.join(" / ") : null,
         telefono,
-        ligados.filter((l) => l.pedidoId === p.id)
+        suyos
       ),
-      personas: numeroDe(f.pedido_personas) ?? personasDeLineas(p.lineas),
+      // Manda la factura: la ficha es del cliente y puede traer el dato de otro
+      // pedido suyo o uno viejo (OTRI2Y: 9 en la factura, 7 en la ficha).
+      personas: personasDeLineas(p.lineas) ?? numeroDe(f.pedido_personas),
       lineas: p.lineas,
       fechaEntrega: p.fechaEntrega,
       entrega: p.entrega,
