@@ -4,6 +4,8 @@ import { getDb, schema } from "@/lib/db";
 import { lineasDeConversacion, transcript } from "@/server/cerebro/contexto";
 import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { leerImagenesPendientes, pedidosCitados } from "@/server/cerebro/leer-imagen";
+import { AVISO_SIN_FECHA } from "@/lib/fecha-de-cena";
+import { faltaLaFecha } from "@/server/cerebro/guardia-fecha";
 import { extraerRefChat } from "@/server/cerebro/ref-chat";
 
 /**
@@ -121,6 +123,7 @@ export async function conChatCompleto(organizationId: string, crudo: string): Pr
       const deImagenes = lineas.filter((l) => l.quien === "CLIENTE" && l.texto.startsWith("[imagen")).map((l) => l.texto);
       const pedidos = await pedidosCitados(organizationId, deImagenes).catch(() => "");
       if (pedidos) partes.push(pedidos);
+      if (await faltaLaFecha(organizationId, conversationId, lineas).catch(() => false)) partes.push(AVISO_SIN_FECHA);
       if (pedidaPorEquipo(conversationId)) partes.push(RETOMAR);
     }
     const extra: Msg = { role: "system", content: partes.join("\n\n") };

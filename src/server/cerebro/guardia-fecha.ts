@@ -1,0 +1,51 @@
+import { and, eq } from "drizzle-orm";
+import { getDb, schema } from "@/lib/db";
+import { daDatosDePago, esChatDeCenas, fechaAcordada, revisarFecha } from "@/lib/fecha-de-cena";
+import { lineasDeConversacion, type LineaChat } from "@/server/cerebro/contexto";
+
+/** Con un pedido ya confirmado, la fecha es la del pedido: puede ser otra (los del 24) y solo falta el saldo. */
+async function tienePedido(organizationId: string, conversationId: string): Promise<boolean> {
+  const db = getDb();
+  const { conversation, pedido, pedidoContacto } = schema;
+  const esta = and(eq(conversation.organizationId, organizationId), eq(conversation.id, conversationId));
+  // Suyo, o de otro cliente que lo compartió con él.
+  const [propio, compartido] = await Promise.all([
+    db
+      .select({ id: pedido.id })
+      .from(conversation)
+      .innerJoin(pedido, and(eq(pedido.contactId, conversation.contactId), eq(pedido.organizationId, organizationId)))
+      .where(esta)
+      .limit(1),
+    db
+      .select({ id: pedidoContacto.pedidoId })
+      .from(conversation)
+      .innerJoin(
+        pedidoContacto,
+        and(eq(pedidoContacto.contactId, conversation.contactId), eq(pedidoContacto.organizationId, organizationId))
+      )
+      .where(esta)
+      .limit(1),
+  ]);
+  return propio.length > 0 || compartido.length > 0;
+}
+
+/** Revisa y corrige, en el sitio, un mensaje de Ana que está por salir. Ver `fecha-de-cena.ts`. */
+export async function aplicarGuardiaDeFecha(
+  organizationId: string,
+  conversationId: string,
+  marcas: { texto: string; pago: boolean; alertas: string[] }
+): Promise<void> {
+  if (!marcas.pago && !daDatosDePago(marcas.texto)) return;
+  if (await tienePedido(organizationId, conversationId)) return;
+  const lineas = await lineasDeConversacion(organizationId, conversationId, 300);
+  const r = revisarFecha(marcas.texto, marcas.pago, lineas);
+  if (r.retenido) console.info(`[bot] datos de pago retenidos en ${conversationId}: falta acordar la fecha`);
+  marcas.texto = r.texto;
+  if (r.alerta) marcas.alertas.push(r.alerta);
+}
+
+/** ¿Hay que recordarle a Ana que falta la fecha? */
+export async function faltaLaFecha(organizationId: string, conversationId: string, lineas: LineaChat[]): Promise<boolean> {
+  if (!esChatDeCenas(lineas) || fechaAcordada(lineas)) return false;
+  return !(await tienePedido(organizationId, conversationId));
+}

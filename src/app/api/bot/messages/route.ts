@@ -20,6 +20,7 @@ import {
   quitarMarcadores,
   separarNotasInternas,
 } from "@/server/filtro-respuesta";
+import { aplicarGuardiaDeFecha } from "@/server/cerebro/guardia-fecha";
 import { pedidaPorEquipo } from "@/server/dispatch/pedido-equipo";
 
 export const dynamic = "force-dynamic";
@@ -111,6 +112,8 @@ export async function POST(req: Request) {
     console.info(`[bot] seguimiento del cerebro bloqueado en ${body.data.conversationId}`);
     return Response.json({ messageId: null, status: "skipped" });
   }
+  // Sin fecha de entrega acordada no salen los datos de pago.
+  await aplicarGuardiaDeFecha(organizationId, body.data.conversationId, marcas);
   if (conv.isTest) {
     const guardada = await guardarRespuestaDePrueba({
       organizationId,
@@ -208,6 +211,7 @@ async function revisarYEnviar(organizationId: string, conversationId: string, bo
     const internas = separarNotasInternas(marcas.texto);
     marcas.texto = internas.texto;
     if (internas.notas.length) await guardarNotasInternas(organizationId, conversationId, internas.notas);
+    await aplicarGuardiaDeFecha(organizationId, conversationId, marcas);
     if (marcas.texto) {
       await sendText({ conversationId, organizationId, text: marcas.texto, aiGenerated: true });
     }

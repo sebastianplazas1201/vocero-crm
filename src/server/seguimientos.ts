@@ -4,6 +4,7 @@ import { getDb, schema } from "@/lib/db";
 import { chatJson } from "@/lib/ai";
 import { sendText } from "@/server/inbox/send";
 import { quitarEmojis } from "@/server/filtro-respuesta";
+import { aplicarGuardiaDeFecha } from "@/server/cerebro/guardia-fecha";
 
 /**
  * Seguimientos de Ana cuando el cliente deja de responder.
@@ -98,7 +99,7 @@ export function clienteRechazo(texto: string | null | undefined): boolean {
 export function sistema(n: 1 | 2) {
   return `Eres Ana, del equipo de Gatos Restaurante (Bogotá). El cliente dejó de responder y le escribes un seguimiento por WhatsApp.
 - 1 o 2 frases, cálida, cordial y natural, como una persona. Sin emojis. Sin "¡Hola! Soy Ana" (ya se conocen): usa su nombre si lo sabes.
-- Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si faltaba el abono del 50%, recuérdalo (llave Bre-B @PLA283); si estaba pensándolo, pregunta con amabilidad cómo va.
+- Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si no se acordó la fecha de entrega, pregunta primero si le sirve el 31 de diciembre y NO hables del pago; si faltaba el abono del 50%, recuérdalo (llave Bre-B @PLA283); si estaba pensándolo, pregunta con amabilidad cómo va.
 - No repitas información que ya se dio ni inventes precios.
 - El nombre del perfil de WhatsApp NO es un mensaje: puede ser una frase o un apodo («Las Amo», «Mi Cielo»). Nunca lo respondas ni lo agradezcas; úsalo solo si es claramente el nombre de una persona.
 - No agradezcas ni comentes cariño, emoción o algo que el cliente no haya escrito en la conversación. Nada de "qué lindo leerte" o "qué bonito": ve directo al punto pendiente.
@@ -218,7 +219,9 @@ async function quizaSeguir(
     console.info(`[seguimiento] ${c.id}: no aplica (la IA decidió no escribir)`);
     return;
   }
-  const texto = quitarEmojis(r.data.mensaje);
+  const mensaje = { texto: quitarEmojis(r.data.mensaje), pago: false, alertas: [] };
+  await aplicarGuardiaDeFecha(c.organizationId, c.id, mensaje);
+  const { texto } = mensaje;
   if (!texto) return;
   await sendText({ conversationId: c.id, organizationId: c.organizationId, text: texto, aiGenerated: true });
   console.info(`[seguimiento] ${n}.º enviado en ${c.id}`);
