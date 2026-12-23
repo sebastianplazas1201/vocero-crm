@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ajustarAHorario, horaDelSeguimiento } from "@/server/seguimientos";
+import { ajustarAHorario, horaDelSeguimiento, sistema } from "@/server/seguimientos";
 
 const H = 3_600_000;
 /** Hora local de Bogotá (UTC−5) del 24 nov 2026 → epoch. */
@@ -73,5 +73,14 @@ describe("no perseguir a quien ya dijo que no", () => {
     expect(clienteRechazo("Lomo glaseado en piña")).toBe(false);
     expect(clienteRechazo("Gracias, está en deliberación")).toBe(false);
     expect(clienteRechazo("Para el 24 de diciembre")).toBe(false);
+  });
+});
+
+describe("lo que el seguimiento no debe hacer", () => {
+  it("trata el nombre del perfil como nombre, no como un mensaje («Las Amo Pym»)", () => {
+    for (const n of [1, 2] as const) {
+      expect(sistema(n)).toContain("NO es un mensaje");
+      expect(sistema(n)).toContain("que el cliente no haya escrito");
+    }
   });
 });
