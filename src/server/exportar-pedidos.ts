@@ -2,6 +2,8 @@ import { and, asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { readMediaFile } from "@/server/whatsapp/media";
 import { pesos } from "@/server/factura";
+import type { Satisfaccion } from "@/lib/encuesta";
+import { esNumeroDePrueba } from "@/server/numero-de-prueba";
 
 /**
  * Documento para cocina / producción: todas las cenas confirmadas (pedidos),
@@ -147,6 +149,10 @@ export type FilaPedido = FilaExport & {
   creado: Date;
   enviado: boolean;
   otrosClientes: string[];
+  entregadoAt: Date | null;
+  encuestaAt: Date | null;
+  satisfaccion: Satisfaccion | null;
+  comentario: string | null;
 };
 
 export async function filasExport(
@@ -166,6 +172,7 @@ export async function filasExport(
     .where(eq(schema.pedidoContacto.organizationId, organizationId));
   const filas: FilaPedido[] = [];
   for (const { p, telefono, ficha } of rows) {
+    if (esNumeroDePrueba(telefono)) continue;
     const f = (ficha ?? {}) as Record<string, unknown>;
     const textos = p.conversationId
       ? (
@@ -184,6 +191,10 @@ export async function filasExport(
       contactId: p.contactId,
       creado: p.createdAt,
       enviado: p.enviadoAt !== null,
+      entregadoAt: p.entregadoAt,
+      encuestaAt: p.encuestaAt,
+      satisfaccion: p.satisfaccion,
+      comentario: p.satisfaccionComentario,
       otrosClientes: suyos.map((l) => l.nombre?.trim() || (l.telefono ? `+${l.telefono}` : "Sin nombre")),
       cliente: p.cliente,
       numero: p.numero,

@@ -239,6 +239,13 @@
       "when": 1797719799153,
       "tag": "0033_releer_imagenes_cortadas",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798045121325,
+      "tag": "0034_encuesta_satisfaccion",
+      "breakpoints": true
     }
   ]
 }

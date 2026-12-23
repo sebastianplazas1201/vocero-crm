@@ -9,6 +9,10 @@ import { upsertFicha } from "@/server/bot/ficha";
 import { notaDelSistema, pasarACliente } from "@/server/marcas-agente";
 import { pesos, renderFactura } from "@/server/factura";
 import { personasDeLineas } from "@/server/exportar-pedidos";
+import type { Satisfaccion } from "@/lib/encuesta";
+import { cerrarPedido, type ResultadoEncuesta } from "@/server/encuesta";
+import { diaBogota, fechaDeEntrega } from "@/server/excel-pedidos";
+import { esNumeroDePrueba } from "@/server/numero-de-prueba";
 
 /**
  * Pedidos confirmados. Cada uno guarda su resumen en imagen y queda con el
@@ -45,6 +49,14 @@ export type PedidoDto = {
   enviado: boolean;
   createdAt: string;
   imagenUrl: string;
+  /** Ya no debe nada: se puede marcar como entregado y enviar la encuesta. */
+  pagado: boolean;
+  entregado: boolean;
+  /** La fecha de entrega todavía no llega. */
+  entregaFutura: boolean;
+  encuestaAt: string | null;
+  satisfaccion: Satisfaccion | null;
+  comentario: string | null;
   /** Primero quien hizo el pedido; después los ligados. */
   contactos: ContactoDePedido[];
 };
@@ -56,7 +68,14 @@ export class PedidoError extends Error {
 }
 
 function aDto(p: typeof schema.pedido.$inferSelect, contactos: ContactoDePedido[] = []): PedidoDto {
+  const entrega = fechaDeEntrega(p.fechaEntrega, p.createdAt);
   return {
+    pagado: p.total > 0 && p.abono >= p.total,
+    entregado: p.entregadoAt !== null,
+    entregaFutura: entrega !== null && entrega.getTime() > diaBogota(new Date()).getTime(),
+    encuestaAt: p.encuestaAt?.toISOString() ?? null,
+    satisfaccion: p.satisfaccion,
+    comentario: p.satisfaccionComentario,
     id: p.id,
     numero: p.numero,
     cliente: p.cliente,
@@ -188,6 +207,33 @@ export async function enviarPedido(organizationId: string, pedidoId: string, aCo
   return { ok: true };
 }
 
+/** Entregado y encuesta: al chat abierto si es de alguien del pedido; si no, al de quien lo hizo. */
+export async function cerrarPedidoDeContacto(
+  organizationId: string,
+  pedidoId: string,
+  input: { conversationId?: string; enviar: boolean }
+): Promise<ResultadoEncuesta> {
+  const db = getDb();
+  const [p] = await db
+    .select()
+    .from(schema.pedido)
+    .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.id, pedidoId)))
+    .limit(1);
+  if (!p) return { ok: false, status: 404, error: "Pedido no encontrado" };
+  let conversationId = p.conversationId ?? (await ultimaConversacion(organizationId, p.contactId));
+  if (input.conversationId && input.conversationId !== conversationId) {
+    const [conv] = await db
+      .select({ contactId: schema.conversation.contactId })
+      .from(schema.conversation)
+      .where(scoped(schema.conversation.organizationId, organizationId, eq(schema.conversation.id, input.conversationId)))
+      .limit(1);
+    const suyo = (await contactosDe(organizationId, [p])).get(p.id)?.some((c) => c.id === conv?.contactId);
+    if (!suyo) return { ok: false, status: 409, error: "Ese chat no es de un cliente de este pedido" };
+    conversationId = input.conversationId;
+  }
+  return cerrarPedido({ organizationId, pedidoId, conversationId, enviar: input.enviar });
+}
+
 /** El monto del trato en el pipeline = suma de los pedidos del contacto. */
 async function actualizarMonto(organizationId: string, contactId: string) {
   const db = getDb();
@@ -195,7 +241,12 @@ async function actualizarMonto(organizationId: string, contactId: string) {
     .select({ total: schema.pedido.total })
     .from(schema.pedido)
     .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.contactId, contactId)));
-  const suma = pedidos.reduce((s, p) => s + p.total, 0);
+  const [c] = await db
+    .select({ telefono: schema.contact.phone })
+    .from(schema.contact)
+    .where(scoped(schema.contact.organizationId, organizationId, eq(schema.contact.id, contactId)))
+    .limit(1);
+  const suma = esNumeroDePrueba(c?.telefono) ? 0 : pedidos.reduce((s, p) => s + p.total, 0);
   await db
     .update(schema.lead)
     .set({ amountCents: suma * 100, updatedAt: new Date() })

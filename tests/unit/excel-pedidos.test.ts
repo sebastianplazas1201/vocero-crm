@@ -8,7 +8,7 @@ const fila = (id: string, o: Partial<FilaPedido> = {}): FilaPedido => ({
   id, contactId: `c_${id}`, creado: new Date("2026-12-10T15:00:00Z"), enviado: true, otrosClientes: [],
   cliente: id, numero: id.toUpperCase(), telefono: null, celular: "300 000 0000", personas: 4,
   lineas: ["Cena navideña para 4 personas", "Pollo"], fechaEntrega: "24 de diciembre", entrega: "Recoge en el restaurante",
-  total: 162000, abono: 81000, imagen: null, ...o,
+  total: 162000, abono: 81000, imagen: null, entregadoAt: null, encuestaAt: null, satisfaccion: null, comentario: null, ...o,
 });
 
 describe("excel de auditoría", () => {
@@ -52,7 +52,7 @@ describe("excel de auditoría", () => {
     );
     const libro = new ExcelJS.Workbook();
     await libro.xlsx.load(bytes as unknown as ArrayBuffer);
-    expect(libro.worksheets.map((h) => h.name)).toEqual(["Resumen", "Facturas", "Por cliente", "Detalle"]);
+    expect(libro.worksheets.map((h) => h.name)).toEqual(["Resumen", "Facturas", "Por cliente", "Satisfacción", "Detalle"]);
     const h = libro.getWorksheet("Facturas")!;
     expect(h.getCell("B5").value).toBe("=HYPERLINK(1)"); // texto, nunca fórmula
     expect(h.getCell("B6").value).toBe("Beto");
@@ -60,6 +60,31 @@ describe("excel de auditoría", () => {
     expect(h.getCell("C6").value).toEqual(new Date("2026-12-31T00:00:00Z"));
     expect(h.getCell("A6").value).toMatchObject({ text: "B", hyperlink: "https://crm.test/api/pedidos/b/imagen" });
     expect(h.getCell("J3").result).toBe(324000);
+  });
+
+  it("lleva la satisfacción de las facturas pagadas al 100 %", async () => {
+    const entregadoAt = new Date("2026-12-08T01:00:00Z"); // 7 dic en Bogotá
+    const bytes = await excelExport(
+      [
+        fila("debe"),
+        fila("feliz", { abono: 162000, entregadoAt, encuestaAt: entregadoAt, satisfaccion: "excelente", comentario: "=Todo rico" }),
+        fila("calla", { abono: 162000, entregadoAt, encuestaAt: entregadoAt, enviado: false }),
+      ],
+      HOY,
+      "https://crm.test"
+    );
+    const libro = new ExcelJS.Workbook();
+    await libro.xlsx.load(bytes as unknown as ArrayBuffer);
+    const s = libro.getWorksheet("Satisfacción")!;
+    expect([s.getCell("A5").value, s.getCell("A6").value, s.getCell("A7").value]).toEqual(["CALLA", "FELIZ", null]);
+    expect(s.getCell("H5").value).toBe("Sin responder");
+    expect(s.getCell("H6").value).toBe("Excelente");
+    expect(s.getCell("I6").value).toBe("=Todo rico");
+    expect(s.getCell("F6").value).toEqual(new Date("2026-12-07T00:00:00Z"));
+    const h = libro.getWorksheet("Facturas")!;
+    expect(["X4", "Y4", "Z4"].map((c) => h.getCell(c).value)).toEqual(["Pagada al 100%", "Fecha entregada", "Satisfacción"]);
+    expect(h.getCell("X6").result).toBe("No");
+    expect(h.getCell("P5").value).toBe(""); // entregada: ya no pide la confirmación
   });
 
   it("no se rompe sin pedidos", async () => {

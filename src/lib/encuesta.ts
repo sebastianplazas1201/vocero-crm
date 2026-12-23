@@ -1,0 +1,66 @@
+import { primerNombre } from "@/lib/respuestas-rapidas";
+
+/**
+ * La encuesta de satisfacción que se envía cuando el pedido quedó pagado al
+ * 100 % y ya se entregó. Una sola pregunta con tres botones; el comentario es
+ * opcional. Aquí vive lo que comparten el servidor, la pantalla y el Excel.
+ */
+
+export const CALIFICACIONES = [
+  { valor: "excelente", rotulo: "Excelente" },
+  { valor: "buena", rotulo: "Buena" },
+  { valor: "por_mejorar", rotulo: "Por mejorar" },
+] as const;
+export type Satisfaccion = (typeof CALIFICACIONES)[number]["valor"];
+
+export const rotuloDe = (s: string | null | undefined): string | null =>
+  CALIFICACIONES.find((c) => c.valor === s)?.rotulo ?? null;
+
+/** Con la ventana de 24 h cerrada, la encuesta sale con esta plantilla de Meta. */
+export const PLANTILLA_ENCUESTA = "encuesta_cena_navidena";
+export const CUERPO_PLANTILLA_ENCUESTA =
+  "Hola {{1}}, te escribimos de Gatos Restaurante. Confirmamos que recibimos el pago completo de tu cena por {{2}} y que ya fue entregada. ¡Gracias por elegirnos! ¿Cómo calificas tu experiencia?";
+
+/** «$202.500» */
+const enPesos = (n: number) => "$" + Math.round(n).toLocaleString("es-CO");
+
+export function variablesDeEncuesta(cliente: string, total: number): [string, string] {
+  return [primerNombre(cliente) || "cliente", enPesos(total)];
+}
+
+/** El mismo texto por las dos vías: el cliente lee igual con ventana o sin ella. */
+export function textoDeEncuesta(cliente: string, total: number): string {
+  const v = variablesDeEncuesta(cliente, total);
+  return CUERPO_PLANTILLA_ENCUESTA.replace(/\{\{(\d)\}\}/g, (_m, i: string) => v[Number(i) - 1] ?? "");
+}
+
+const norm = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Solo el rótulo exacto: «excelente, ¿y para el 31 hay cupo?» no es una calificación. */
+export function calificacionDe(texto: string): Satisfaccion | null {
+  const t = norm(texto);
+  return CALIFICACIONES.find((c) => norm(c.rotulo) === t)?.valor ?? null;
+}
+
+const CORTESIA = /^(ok|okey|vale|listo|si|no|bueno|dale|perfecto|(muchas |mil )?gracias( a ustedes| igualmente)?|igualmente|con gusto|hola|buen[ao]s? (dias?|tardes?|noches?))$/;
+
+/** Lo que escribe después de calificar cuenta como comentario, salvo cortesías y preguntas. */
+export function esComentario(texto: string): boolean {
+  const t = norm(texto);
+  return t.length >= 3 && !/[?¿]/.test(texto) && !CORTESIA.test(t);
+}
+
+export function respuestaACalificacion(s: Satisfaccion): string {
+  return s === "por_mejorar"
+    ? "Lamentamos que no todo haya salido como esperabas. ¿Qué podemos mejorar? Escríbenos por aquí y el equipo lo lee."
+    : "¡Gracias por tu calificación! Si quieres dejarnos un comentario, escríbelo por aquí.";
+}
+
+export const RESPUESTA_A_COMENTARIO = "Gracias por contarnos. Tu comentario ya quedó con el equipo.";

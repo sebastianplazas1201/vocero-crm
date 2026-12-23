@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { CALIFICACIONES, rotuloDe, textoDeEncuesta, type Satisfaccion } from "@/lib/encuesta";
 import type { FichaDto } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,12 @@ type PedidoDto = {
   enviado: boolean;
   createdAt: string;
   imagenUrl: string;
+  pagado: boolean;
+  entregado: boolean;
+  entregaFutura: boolean;
+  encuestaAt: string | null;
+  satisfaccion: Satisfaccion | null;
+  comentario: string | null;
 };
 
 const txt = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -59,6 +66,8 @@ export function ConfirmarPedido({
   /** El pedido que se está editando; null = se está creando uno. */
   const [editando, setEditando] = useState<PedidoDto | null>(null);
   const [otros, setOtros] = useState<ContactoDePedido[]>([]);
+  /** El pedido pagado que se está cerrando (vista previa de la encuesta). */
+  const [cerrando, setCerrando] = useState<string | null>(null);
 
   const inicial = useCallback(() => {
     const total = num(ficha.pedido_total);
@@ -144,7 +153,10 @@ export function ConfirmarPedido({
       setError(j?.error?.message ?? "No se pudo actualizar el pedido");
       return;
     }
+    const j = (await res.json().catch(() => null)) as { pedido?: PedidoDto } | null;
     setAviso(`Pedido ${p.numero} actualizado. No se le escribió al cliente.`);
+    // Terminó de pagar: se ofrece la encuesta de una vez.
+    if (j?.pedido?.pagado && !p.pagado && !j.pedido.encuestaAt) setCerrando(p.id);
     setAbierto(false);
     setEditando(null);
     void cargar();
@@ -199,6 +211,27 @@ export function ConfirmarPedido({
     onDone?.();
   }
 
+  async function cerrar(p: PedidoDto, conEncuesta: boolean) {
+    setEnviando(true);
+    setError(null);
+    setAviso(null);
+    const res = await fetch(`/api/pedidos/${p.id}/encuesta`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ conversationId, enviar: conEncuesta }),
+    }).catch(() => null);
+    const j = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+    setEnviando(false);
+    if (res?.ok) {
+      setAviso(conEncuesta ? "Encuesta enviada al cliente." : `Pedido ${p.numero} marcado como entregado.`);
+      setCerrando(null);
+    } else {
+      setError(j?.error?.message ?? "No se pudo enviar la encuesta");
+    }
+    void cargar();
+    onDone?.();
+  }
+
   async function borrar(id: string) {
     if (!confirm("¿Eliminar este pedido? No se le avisa al cliente.")) return;
     await fetch(`/api/pedidos/${id}`, { method: "DELETE" });
@@ -219,21 +252,28 @@ export function ConfirmarPedido({
       {pedidos.length > 0 && (
         <ul className="mb-3 space-y-2">
           {pedidos.map((p) => (
-            <li key={p.id} className="flex items-center gap-2 rounded-md border p-2 text-[13px]">
+            <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-[13px]">
               <a href={p.imagenUrl} target="_blank" rel="noreferrer" className="flex-1 hover:underline">
                 <span className="font-[650]">N.º {p.numero}</span>
                 {p.fechaEntrega ? ` · ${p.fechaEntrega}` : ""}
                 <span className="block text-[12px] text-text-3">
                   {pesos(p.total)} · abono {pesos(p.abono)}
-                  {p.enviado ? " · enviado" : " · NO enviado"}
+                  {p.entregado ? "" : p.enviado ? " · enviado" : " · NO enviado"}
                 </span>
+                {p.pagado && (
+                  <span className="block text-[12px] font-medium text-brand-text">
+                    Pagado 100%{p.entregado ? " · entregado" : ""}
+                    {p.satisfaccion ? ` · ${rotuloDe(p.satisfaccion)}` : p.encuestaAt ? " · encuesta sin responder" : ""}
+                  </span>
+                )}
+                {p.comentario && <span className="block text-[12px] text-text-2">«{p.comentario}»</span>}
                 {p.contactos.length > 1 && (
                   <span className="block text-[12px] text-text-3">
                     Clientes: {p.contactos.map((c) => c.nombre ?? c.telefono ?? "sin nombre").join(" y ")}
                   </span>
                 )}
               </a>
-              {!p.enviado && conversationId && (
+              {!p.enviado && !p.entregado && conversationId && (
                 <button
                   onClick={() => void enviar(p.id)}
                   className="text-[12px] font-medium text-brand-text hover:underline"
@@ -249,6 +289,42 @@ export function ConfirmarPedido({
               <button onClick={() => void borrar(p.id)} className="text-[12px] text-text-3 hover:text-foreground" aria-label={`Eliminar pedido ${p.numero}`}>
                 Eliminar
               </button>
+              {p.pagado && !p.satisfaccion && cerrando !== p.id && (
+                <button
+                  onClick={() => {
+                    setError(null);
+                    setCerrando(p.id);
+                  }}
+                  className="w-full text-left text-[12px] font-medium text-brand-text hover:underline"
+                >
+                  {p.encuestaAt ? "Reenviar encuesta" : p.entregado ? "Enviar encuesta" : "Entregado · enviar encuesta"}
+                </button>
+              )}
+              {cerrando === p.id && (
+                <div className="w-full space-y-2 border-t pt-2">
+                  <p className="text-[12px] text-text-3">Le llegará este mensaje:</p>
+                  <div className="rounded-md bg-muted p-2 text-[12px] text-text-2">
+                    {textoDeEncuesta(p.cliente, p.total)}
+                    <span className="mt-1 block font-medium">{CALIFICACIONES.map((c) => c.rotulo).join(" · ")}</span>
+                  </div>
+                  {p.entregaFutura && !p.entregado && (
+                    <p className="text-[12px] text-red-500">La entrega es el {p.fechaEntrega}. Envíala solo si la cena ya se entregó.</p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={enviando} onClick={() => void cerrar(p, true)}>
+                      {enviando ? "Enviando…" : "Ya se entregó: enviar encuesta"}
+                    </Button>
+                    {!p.entregado && (
+                      <Button size="sm" variant="ghost" disabled={enviando} onClick={() => void cerrar(p, false)}>
+                        Solo marcar entregado
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => setCerrando(null)}>
+                      Ahora no
+                    </Button>
+                  </div>
+                </div>
+              )}
             </li>
           ))}
         </ul>

@@ -207,3 +207,13 @@ export type SourceDto = {
 
 /** La fija el dueño; NULL = nadie la ha decidido (no es "media"). */
 export type PriorityValue = "alta" | "media" | "baja";
+
+/** Cierre de los pedidos de un cliente, en su tarjeta del pipeline. */
+export type CierreDto = {
+  pagado: boolean;
+  entregado: boolean;
+  encuestaPendiente: boolean;
+  satisfaccion: "excelente" | "buena" | "por_mejorar" | null;
+  /** Número de pruebas del equipo: se ve en su tarjeta, pero no se cuenta. */
+  prueba: boolean;
+};

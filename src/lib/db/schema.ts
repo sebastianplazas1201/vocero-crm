@@ -1436,9 +1436,21 @@ export const pedido = pgTable(
     /** Dónde quedó el PNG del resumen en el almacenamiento de medios. */
     imagenId: text("imagen_id").notNull(),
     enviadoAt: timestamp("enviado_at"),
+    /** El equipo marcó que la cena ya se entregó. */
+    entregadoAt: timestamp("entregado_at"),
+    /** Encuesta de satisfacción (`src/server/encuesta.ts`): a qué chat salió y con qué mensaje. */
+    encuestaAt: timestamp("encuesta_at"),
+    encuestaConversationId: text("encuesta_conversation_id"),
+    encuestaMensajeId: text("encuesta_mensaje_id"),
+    satisfaccion: text("satisfaccion", { enum: ["excelente", "buena", "por_mejorar"] }),
+    satisfaccionAt: timestamp("satisfaccion_at"),
+    satisfaccionComentario: text("satisfaccion_comentario"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (t) => [index("pedido_contacto_idx").on(t.organizationId, t.contactId, t.createdAt)]
+  (t) => [
+    index("pedido_encuesta_idx").on(t.organizationId, t.encuestaConversationId),
+    index("pedido_contacto_idx").on(t.organizationId, t.contactId, t.createdAt),
+  ]
 );
 
 /**

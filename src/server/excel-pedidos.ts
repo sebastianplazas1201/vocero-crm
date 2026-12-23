@@ -1,5 +1,6 @@
 import type { Cell, Worksheet } from "exceljs";
 import type { FilaPedido } from "@/server/exportar-pedidos";
+import { CALIFICACIONES, rotuloDe } from "@/lib/encuesta";
 
 /**
  * Los pedidos confirmados en un Excel para auditar: una fila por factura, con
@@ -51,7 +52,9 @@ export function porRevisar(filas: readonly FilaPedido[], hoy: Date): Map<string,
       if (!entrega) avisos.push("Sin fecha de entrega clara");
       else if (entrega.getTime() < dia && f.abono < f.total) avisos.push("Ya se entregó: confirmar pago del saldo");
       if (!f.personas || f.lineas.some((l) => /por confirmar/i.test(l))) avisos.push("Número de personas por confirmar");
-      if (!f.enviado) avisos.push("Confirmación sin enviar al cliente");
+      if (f.satisfaccion === "por_mejorar") avisos.push("Calificó «Por mejorar»");
+      // Pagado y entregado: la confirmación del pedido ya no hace falta.
+      if (!f.enviado && !f.entregadoAt) avisos.push("Confirmación sin enviar al cliente");
       return [f.id, avisos.join(" · ")];
     })
   );
@@ -65,12 +68,13 @@ const EDITABLE = "FFFFF9DB";
 
 const relleno = (argb: string) => ({ type: "pattern" as const, pattern: "solid" as const, fgColor: { argb } });
 
-function encabezado(hoja: Worksheet, fila: number, titulos: readonly string[], editablesDesde = Infinity) {
+function encabezado(hoja: Worksheet, fila: number, titulos: readonly string[], editablesDesde = Infinity, editablesHasta = Infinity) {
   titulos.forEach((t, i) => {
     const c = hoja.getCell(fila, i + 1);
+    const editable = i + 1 >= editablesDesde && i + 1 <= editablesHasta;
     c.value = t;
-    c.font = { name: FUENTE, size: 10, bold: true, color: { argb: i + 1 >= editablesDesde ? "FF000000" : "FFFFFFFF" } };
-    c.fill = relleno(i + 1 >= editablesDesde ? "FFFFD966" : OSCURO);
+    c.font = { name: FUENTE, size: 10, bold: true, color: { argb: editable ? "FF000000" : "FFFFFFFF" } };
+    c.fill = relleno(editable ? "FFFFD966" : OSCURO);
     c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
   });
   hoja.getRow(fila).height = 32;
@@ -89,6 +93,10 @@ function celda(c: Cell, formato?: string, extra: { negrita?: boolean; ajustar?: 
   c.border = { bottom: { style: "hair", color: { argb: "FFBFC5CE" } } };
   if (formato) c.numFmt = formato;
 }
+
+const pagada = (f: FilaPedido) => f.total > 0 && f.abono >= f.total;
+/** En qué va la encuesta de satisfacción de un pedido. */
+export const estadoEncuesta = (f: FilaPedido) => rotuloDe(f.satisfaccion) ?? (f.encuestaAt ? "Sin responder" : "Sin enviar");
 
 const suma = <T,>(xs: readonly T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 
@@ -126,6 +134,7 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
   const resumen = libro.addWorksheet("Resumen", { views: [{ showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 1 } });
   const hoja = libro.addWorksheet("Facturas", { views: [{ state: "frozen", xSplit: 2, ySplit: 4, showGridLines: false }], pageSetup: pagina(4) });
   const porCliente = libro.addWorksheet("Por cliente", { views: [{ state: "frozen", xSplit: 1, ySplit: 4, showGridLines: false }], pageSetup: pagina(4) });
+  const encuestas = libro.addWorksheet("Satisfacción", { views: [{ state: "frozen", xSplit: 2, ySplit: 4, showGridLines: false }], pageSetup: pagina(4) });
   const detalle = libro.addWorksheet("Detalle", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }], pageSetup: pagina(4) });
 
   // ── Facturas ──────────────────────────────────────────────────────────────
@@ -137,8 +146,9 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
     ["Personas", 10], ["Entrega", 11], ["Dirección", 44], ["Total", 13], ["Valor por persona", 12], ["Abono registrado", 13],
     ["% abonado", 10], ["Saldo", 13], ["Confirmación enviada", 13], ["Por revisar", 34], ["Chat", 10],
     ["Abono verificado", 12], ["Saldo recibido", 13], ["Fecha pago saldo", 13], ["Medio de pago", 14], ["Saldo pendiente", 13], ["Observaciones", 32],
+    ["Pagada al 100%", 11], ["Fecha entregada", 12], ["Satisfacción", 14],
   ];
-  encabezado(hoja, 4, columnas.map((c) => c[0]), 18);
+  encabezado(hoja, 4, columnas.map((c) => c[0]), 18, 23);
   columnas.forEach(([, ancho], i) => (hoja.getColumn(i + 1).width = ancho));
   filas.forEach((f, i) => {
     const n = INI + i;
@@ -157,6 +167,9 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
       null, null, null, null,
       { formula: `N${n}-S${n}`, result: f.total - f.abono },
       null,
+      { formula: `IF(AND(J${n}>0,L${n}>=J${n}),"Sí","No")`, result: pagada(f) ? "Sí" : "No" },
+      f.entregadoAt ? diaBogota(f.entregadoAt) : null,
+      estadoEncuesta(f),
     ];
     valores.forEach((v, j) => {
       const c = hoja.getCell(n, j + 1);
@@ -164,10 +177,10 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
       const letra = columnas[j]![0];
       celda(c, ["Total", "Valor por persona", "Abono registrado", "Saldo", "Saldo recibido", "Saldo pendiente"].includes(letra) ? PESOS : letra.startsWith("Fecha") ? FECHA : letra === "% abonado" ? "0%" : undefined, {
         ajustar: [2, 5, 6, 9, 16, 23].includes(j + 1),
-        centro: [3, 4, 7, 8, 13, 15, 17, 18, 20].includes(j + 1),
+        centro: [3, 4, 7, 8, 13, 15, 17, 18, 20, 24, 25, 26].includes(j + 1),
       });
       if (j === 0 || j === 16) c.font = { name: FUENTE, size: 10, underline: true, color: { argb: "FF1D4ED8" } };
-      if (j >= 17 && j !== 21) c.fill = relleno(EDITABLE);
+      if (j >= 17 && j <= 22 && j !== 21) c.fill = relleno(EDITABLE);
     });
     if (avisos) hoja.getCell(n, 16).fill = relleno("FFFDE2E1");
     hoja.getCell(n, 18).dataValidation = { type: "list", allowBlank: true, formulae: ['"Sí,No"'] };
@@ -232,6 +245,28 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
   }
   porCliente.autoFilter = { from: { row: 4, column: 1 }, to: { row: finClientes, column: 11 } };
 
+  // ── Satisfacción ──────────────────────────────────────────────────────────
+  titulo(encuestas, "Satisfacción", "Las facturas pagadas al 100%. La encuesta se envía desde el CRM al marcar la cena como entregada.");
+  const cerradas = filas.filter(pagada);
+  encabezado(encuestas, 4, ["Factura", "Cliente", "Celular", "Fecha de entrega", "Total", "Fecha entregada", "Encuesta enviada", "Satisfacción", "Comentario"]);
+  [11, 32, 24, 13, 14, 13, 13, 15, 60].forEach((w, i) => (encuestas.getColumn(i + 1).width = w));
+  const COLOR: Record<string, string> = { excelente: "FFD1FAE5", buena: "FFFEF3C7", por_mejorar: "FFFDE2E1" };
+  cerradas.forEach((f, i) => {
+    const n = INI + i;
+    const cel = f.celular || f.telefono || "";
+    [
+      f.numero, f.cliente, cel, entregaDe(f), f.total, f.entregadoAt ? diaBogota(f.entregadoAt) : "Sin marcar",
+      f.encuestaAt ? diaBogota(f.encuestaAt) : "Sin enviar", estadoEncuesta(f), f.comentario ?? "",
+    ].forEach((v, j) => {
+      const c = encuestas.getCell(n, j + 1);
+      c.value = v;
+      celda(c, j === 4 ? PESOS : [3, 5, 6].includes(j) ? FECHA : undefined, { ajustar: [1, 2, 8].includes(j), centro: [3, 5, 6, 7].includes(j) });
+    });
+    if (f.satisfaccion) encuestas.getCell(n, 8).fill = relleno(COLOR[f.satisfaccion]!);
+    encuestas.getRow(n).height = 14 * Math.max(renglones(f.cliente, 32), renglones(cel, 24), renglones(f.comentario ?? "", 60)) + 3;
+  });
+  encuestas.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(INI, INI + cerradas.length - 1), column: 9 } };
+
   // ── Detalle ───────────────────────────────────────────────────────────────
   titulo(detalle, "Detalle de cada factura", "Una fila por cada línea de la factura. Filtra por factura, cliente o plato.");
   encabezado(detalle, 4, ["Factura", "Cliente", "Fecha de entrega", "Línea", "Descripción"]);
@@ -265,6 +300,7 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
     ["Saldo pendiente", `SUM(${col("V")})`, totales[5]![1], PESOS],
     ["Abonos verificados", `COUNTIFS(${col("R")},"Sí")`, 0, "0"],
     ["Facturas por revisar", `COUNTIFS(${col("P")},"?*")`, conAviso.length, "0"],
+    ["Pagadas al 100%", `COUNTIFS(${col("X")},"Sí")`, filas.filter(pagada).length, "0"],
   ];
   cifras.forEach(([t, formula, result, fmt], i) => {
     const n = 4 + i;
@@ -314,6 +350,16 @@ export async function excelExport(pedidos: readonly FilaPedido[], generado: Date
       celda(c, j >= 2 && j <= 6 ? PESOS : "0", { negrita: true });
     });
     for (let j = 1; j <= 10; j++) resumen.getCell(n, j).fill = relleno("FFE5E7EB");
+    n++;
+  }
+
+  n++;
+  seccion("Satisfacción de los clientes");
+  for (const rotulo of [...CALIFICACIONES.map((c) => c.rotulo), "Sin responder"]) {
+    resumen.getCell(n, 1).value = rotulo;
+    celda(resumen.getCell(n, 1));
+    resumen.getCell(n, 2).value = { formula: `COUNTIFS(${col("Z")},A${n})`, result: filas.filter((f) => estadoEncuesta(f) === rotulo).length };
+    celda(resumen.getCell(n, 2), "0", { negrita: true });
     n++;
   }
 

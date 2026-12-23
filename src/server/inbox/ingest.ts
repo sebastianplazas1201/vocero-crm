@@ -554,6 +554,24 @@ export async function ingestInboundMessage(input: {
     data: { conversation: { id: conversation.id } },
   });
 
+  // Respuesta a la encuesta de satisfacción: la registra y la agradece el CRM.
+  // Si falla, el mensaje sigue su camino normal.
+  if (input.type === "text" && input.text) {
+    try {
+      const { atenderRespuestaDeEncuesta } = await import("@/server/encuesta");
+      const atendida = await atenderRespuestaDeEncuesta({
+        organizationId,
+        conversationId: conversation.id,
+        contactId: contact.id,
+        texto: input.text,
+        citaWaMessageId: input.replyToWaMessageId ?? null,
+      });
+      if (atendida) return;
+    } catch (err) {
+      console.error("[encuesta]", err instanceof Error ? err.message : err);
+    }
+  }
+
   // Solo avisa al celular si el chat lo atiende una persona.
   if (requiereHumano(conversation, despachoActivo())) void notificarMensajeNuevo({
     organizationId,

@@ -817,6 +817,40 @@ export async function sendInteractiveList(input: {
   return { messageId };
 }
 
+/** Mensaje con hasta 3 botones de respuesta rápida; la respuesta entra como texto. */
+export async function sendInteractiveButtons(input: {
+  conversationId: string;
+  organizationId: string;
+  cuerpo: string;
+  botones: readonly string[];
+}): Promise<SendResult> {
+  const target = await prepareSend(input.conversationId, input.organizationId);
+  if (!target.credentials || target.instagram || target.messenger || target.tiktok) {
+    throw new SendError("meta_error", "Este canal no admite botones");
+  }
+  const botones = input.botones.slice(0, 3).map((b) => b.slice(0, 20));
+  const waMessageId = await callGraphSend(target.credentials, {
+    messaging_product: "whatsapp",
+    ...target.destinatario,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: input.cuerpo.slice(0, 1024) },
+      action: { buttons: botones.map((title, i) => ({ type: "reply", reply: { id: `btn_${i + 1}`, title } })) },
+    },
+  });
+  const messageId = await persistOutbound({
+    organizationId: input.organizationId,
+    conversationId: input.conversationId,
+    waMessageId,
+    type: "text",
+    text: [input.cuerpo, ...botones.map((b) => `• ${b}`)].join("\n"),
+    status: "pending",
+    origin: "operator",
+  });
+  return { messageId };
+}
+
 /** Llama a Graph /messages y traduce errores de Meta a SendError. */
 export async function callGraphSend(
   credentials: Credentials,

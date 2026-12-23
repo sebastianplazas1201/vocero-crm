@@ -14,7 +14,8 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { MessageSquareText, Download, FileSpreadsheet, Settings2, Trophy, XCircle } from "lucide-react";
-import type { LossReason, PriorityValue, StageDto } from "@/lib/types";
+import type { CierreDto, LossReason, PriorityValue, StageDto } from "@/lib/types";
+import { CALIFICACIONES, rotuloDe } from "@/lib/encuesta";
 import { formatMoneyCents, sumable } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { ContactAvatar } from "@/components/avatar";
@@ -36,6 +37,8 @@ export type BoardLead = {
   amountCents: number | null;
   currency: string | null;
   priority: PriorityValue | null;
+  /** Null si el contacto no tiene pedidos. */
+  cierre: CierreDto | null;
 };
 
 export function PipelineClient() {
@@ -196,6 +199,7 @@ export function PipelineClient() {
           </Button>
         </div>
       </header>
+      <ResumenSatisfaccion leads={leads} />
 
       {/* El tablero se arrastra en horizontal; en el teléfono cada columna
           se detiene en su sitio (snap) para no quedar a medio camino. */}
@@ -282,6 +286,46 @@ export function PipelineClient() {
             void moverLead(leadId, stageId, { reason, note });
           }}
         />
+      )}
+    </div>
+  );
+}
+
+/** Cuántos clientes hay en cada calificación; no aparece hasta que haya encuestas. */
+function ResumenSatisfaccion({ leads }: { leads: BoardLead[] }) {
+  const cierres = leads.flatMap((l) => (l.cierre && !l.cierre.prueba ? [l.cierre] : []));
+  const sinResponder = cierres.filter((c) => c.encuestaPendiente && !c.satisfaccion).length;
+  if (!sinResponder && !cierres.some((c) => c.satisfaccion)) return null;
+  return (
+    <p className="border-b px-4 py-2 text-[12px] text-text-2 sm:px-6">
+      <span className="font-semibold">Satisfacción:</span>{" "}
+      {CALIFICACIONES.map((c) => `${c.rotulo} ${cierres.filter((x) => x.satisfaccion === c.valor).length}`).join(" · ")}
+      {sinResponder > 0 && ` · Sin responder ${sinResponder}`}
+    </p>
+  );
+}
+
+/** Pagado, entregado y qué tan contento quedó. */
+function CierreBadges({ cierre }: { cierre: CierreDto }) {
+  const insignia = "rounded-full border px-1.5 py-px text-[10.5px] font-medium";
+  const rotulo = rotuloDe(cierre.satisfaccion);
+  if (!cierre.pagado && !rotulo) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1">
+      {cierre.pagado && (
+        <span className={cn(insignia, "text-text-2")}>{cierre.entregado ? "Pagado y entregado" : "Pagado 100%"}</span>
+      )}
+      {rotulo ? (
+        <span
+          className={cn(
+            insignia,
+            cierre.satisfaccion === "por_mejorar" ? "border-red-500/40 text-red-500" : "border-brand text-brand-text"
+          )}
+        >
+          {rotulo}
+        </span>
+      ) : (
+        cierre.encuestaPendiente && <span className={cn(insignia, "text-text-3")}>Encuesta sin responder</span>
       )}
     </div>
   );
@@ -476,6 +520,7 @@ function LeadCard({
           </Link>
         )}
       </div>
+      {lead.cierre && <CierreBadges cierre={lead.cierre} />}
       {!overlay && onEditAmount && (
         <button
           // `stopPropagation` en pointerdown: sin esto, tocar el monto empieza

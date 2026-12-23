@@ -33,6 +33,7 @@ const createSchema = z.object({
   category: z.enum(["UTILITY", "MARKETING"]),
   body: z.string().trim().min(1).max(1024),
   examples: z.array(z.string().trim().max(200)).max(10).optional(),
+  botones: z.array(z.string().trim().min(1).max(25)).max(3).optional(),
 });
 
 export const POST = withAuth(async (session, req: Request) => {

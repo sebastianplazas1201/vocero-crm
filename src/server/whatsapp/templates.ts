@@ -76,6 +76,8 @@ export async function createTemplate(
     body: string;
     /** Un ejemplo por variable, en orden; es lo que ve quien revisa en Meta. */
     examples?: string[];
+    /** Botones de respuesta rápida; al tocarlos, el rótulo entra como mensaje del cliente. */
+    botones?: string[];
   }
 ): Promise<TemplateRow> {
   const variableError = validateBodyVariables(input.body);
@@ -124,6 +126,9 @@ export async function createTemplate(
                 ? { example: { body_text: [examples] } }
                 : {}),
             },
+            ...(input.botones?.length
+              ? [{ type: "BUTTONS", buttons: input.botones.map((text) => ({ type: "QUICK_REPLY", text })) }]
+              : []),
           ],
         },
       }

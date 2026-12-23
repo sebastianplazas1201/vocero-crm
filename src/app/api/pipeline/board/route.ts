@@ -3,6 +3,8 @@ import { withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { getBranding } from "@/server/branding";
+import { cierrePorContacto } from "@/server/cierre-pipeline";
+import { esNumeroDePrueba } from "@/server/numero-de-prueba";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +40,8 @@ export const GET = withAuth(async (session) => {
   // necesita saber cuál es la única sumable, sin adivinarla ni pedirla aparte.
   const { currency } = await getBranding(session.organizationId);
 
+  const cierres = await cierrePorContacto(session.organizationId);
+
   return Response.json({
     currency,
     stages: stages.map((s) => ({
@@ -60,6 +64,9 @@ export const GET = withAuth(async (session) => {
         phone: r.contact.phone,
       },
       conversationId: r.conversationId,
+      cierre: cierres.has(r.contact.id)
+        ? { ...cierres.get(r.contact.id)!, prueba: esNumeroDePrueba(r.contact.phone) }
+        : null,
     })),
   });
 });
