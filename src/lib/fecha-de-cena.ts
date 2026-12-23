@@ -116,4 +116,5 @@ export function revisarFecha(texto: string, marcaPago: boolean, lineas: LineaFec
 
 /** Para el contexto de Ana, mientras la fecha no esté acordada. */
 export const AVISO_SIN_FECHA = `FECHA DE ENTREGA: TODAVÍA NO ESTÁ ACORDADA EN ESTE CHAT.
-Si el cliente quiere una cena navideña, tu siguiente mensaje debe decirle que solo queda cupo para el ${FECHA_CON_CUPO} y preguntarle si le sirve, antes de seguir con el pedido. No des la llave ni el Nequi, ni pidas el abono, hasta que acepte esa fecha.`;
+Si el cliente quiere una cena navideña, tu siguiente mensaje debe decirle que solo queda cupo para el ${FECHA_CON_CUPO} y preguntarle si le sirve, antes de seguir con el pedido. No des la llave ni el Nequi, ni pidas el abono, hasta que acepte esa fecha.
+Si pide otro día («el 24», «mañana», «hoy»), eso se entiende: NO digas que no entendiste la fecha. Dile con amabilidad que ese día está agotado y ofrécele el ${FECHA_CON_CUPO}. Si ya pagó y no le sirve, dile que el equipo le escribe para la devolución y usa [[ALERTA: pagó y no le sirve la fecha]].`;
