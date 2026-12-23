@@ -21,6 +21,12 @@ export const PLANTILLA_ENCUESTA = "encuesta_cena_navidena";
 export const CUERPO_PLANTILLA_ENCUESTA =
   "Hola {{1}}, te escribimos de Gatos Restaurante. Confirmamos que recibimos el pago completo de tu cena por {{2}} y que ya fue entregada. ¡Gracias por elegirnos! ¿Cómo calificas tu experiencia?";
 
+/** La misma, con la imagen de Gatos arriba. Si está aprobada, se prefiere. */
+export const PLANTILLA_ENCUESTA_IMAGEN = "encuesta_cena_con_imagen";
+export const PIE_ENCUESTA = "Toca una opción, es solo un segundo";
+export const CUERPO_PLANTILLA_IMAGEN =
+  "*¡Gracias por elegirnos, {{1}}!*\n\nTu cena ya fue entregada y recibimos tu pago completo de *{{2}}*. Fue un gusto ser parte de tu celebración.\n\n*¿Cómo calificas tu experiencia?*";
+
 /** «$202.500» */
 const enPesos = (n: number) => "$" + Math.round(n).toLocaleString("es-CO");
 
@@ -31,7 +37,34 @@ export function variablesDeEncuesta(cliente: string, total: number): [string, st
 /** El mismo texto por las dos vías: el cliente lee igual con ventana o sin ella. */
 export function textoDeEncuesta(cliente: string, total: number): string {
   const v = variablesDeEncuesta(cliente, total);
-  return CUERPO_PLANTILLA_ENCUESTA.replace(/\{\{(\d)\}\}/g, (_m, i: string) => v[Number(i) - 1] ?? "");
+  return CUERPO_PLANTILLA_IMAGEN.replace(/\{\{(\d)\}\}/g, (_m, i: string) => v[Number(i) - 1] ?? "");
+}
+
+/** La confirmación final es otro documento: el número del pedido con «-F». */
+export const numeroFinal = (numero: string) => `${numero}-F`;
+
+export function textoDeConfirmacionFinal(numero: string, cliente: string, total: number): string {
+  const [nombre, monto] = variablesDeEncuesta(cliente, total);
+  return `*Pago completo, ${nombre}.*\n\nEsta es tu confirmación final *N.º ${numeroFinal(numero)}*: recibimos *${monto}* y no tienes saldo pendiente.`;
+}
+
+/**
+ * El abono que muestra la confirmación ORIGINAL. Al terminar de pagar, el
+ * pedido pasa a abono = total, pero la original sigue diciendo lo que decía;
+ * el pago completo va en la confirmación final.
+ */
+export function abonoOriginal(p: { total: number; abono: number; abonoInicial: number | null }): number {
+  return p.total > 0 && p.abono >= p.total && p.abonoInicial !== null ? p.abonoInicial : p.abono;
+}
+
+/** Qué abono queda como «el primero» al guardar un cambio. */
+export function siguienteAbonoInicial(
+  antes: { total: number; abono: number; abonoInicial: number | null },
+  despues: { total: number; abono: number }
+): number | null {
+  if (despues.total <= 0 || despues.abono < despues.total) return null;
+  if (antes.abono >= antes.total) return antes.abonoInicial;
+  return antes.abono > 0 ? antes.abono : null;
 }
 
 const norm = (s: string) =>

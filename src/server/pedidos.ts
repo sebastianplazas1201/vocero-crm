@@ -9,8 +9,8 @@ import { upsertFicha } from "@/server/bot/ficha";
 import { notaDelSistema, pasarACliente } from "@/server/marcas-agente";
 import { pesos, renderFactura } from "@/server/factura";
 import { personasDeLineas } from "@/server/exportar-pedidos";
-import type { Satisfaccion } from "@/lib/encuesta";
-import { cerrarPedido, type ResultadoEncuesta } from "@/server/encuesta";
+import { abonoOriginal, siguienteAbonoInicial, type Satisfaccion } from "@/lib/encuesta";
+import { cerrarPedido, enviarConfirmacionFinal, imagenFinal, negocioDeFactura, type ResultadoEncuesta } from "@/server/encuesta";
 import { diaBogota, fechaDeEntrega } from "@/server/excel-pedidos";
 import { esNumeroDePrueba } from "@/server/numero-de-prueba";
 
@@ -49,6 +49,8 @@ export type PedidoDto = {
   enviado: boolean;
   createdAt: string;
   imagenUrl: string;
+  /** La confirmación final («N.º …-F»), cuando ya no debe nada. */
+  finalUrl: string | null;
   /** Ya no debe nada: se puede marcar como entregado y enviar la encuesta. */
   pagado: boolean;
   entregado: boolean;
@@ -88,6 +90,7 @@ function aDto(p: typeof schema.pedido.$inferSelect, contactos: ContactoDePedido[
     createdAt: p.createdAt.toISOString(),
     // La imagen cambia al editar y el navegador la guarda un día.
     imagenUrl: `/api/pedidos/${p.id}/imagen?v=${p.imagenId}`,
+    finalUrl: p.total > 0 && p.abono >= p.total ? `/api/pedidos/${p.id}/imagen?final=1&v=${p.imagenId}-${p.abonoInicial ?? 0}` : null,
     contactos,
   };
 }
@@ -144,13 +147,14 @@ export async function listarPedidos(organizationId: string, contactId: string): 
   return filas.map((f) => aDto(f, contactos.get(f.id)));
 }
 
-export async function imagenDePedido(organizationId: string, pedidoId: string): Promise<Buffer | null> {
+export async function imagenDePedido(organizationId: string, pedidoId: string, final = false): Promise<Buffer | null> {
   const [p] = await getDb()
-    .select({ imagenId: schema.pedido.imagenId })
+    .select()
     .from(schema.pedido)
     .where(scoped(schema.pedido.organizationId, organizationId, eq(schema.pedido.id, pedidoId)))
     .limit(1);
   if (!p) return null;
+  if (final) return p.total > 0 && p.abono >= p.total ? imagenFinal(p) : null;
   return readMediaFile(organizationId, p.imagenId).catch(() => null);
 }
 
@@ -191,6 +195,16 @@ export async function enviarPedido(organizationId: string, pedidoId: string, aCo
     if (!quien.principal) saludo = quien.nombre?.trim() || p.cliente;
   }
   if (!conversationId) return { ok: false, error: "El pedido no tiene conversación de WhatsApp" };
+  if (p.total > 0 && p.abono >= p.total) {
+    // Ya pagó todo: la que vale es la confirmación final.
+    try {
+      await enviarConfirmacionFinal(p, conversationId);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "No se pudo enviar por WhatsApp" };
+    }
+    await db.update(schema.pedido).set({ enviadoAt: new Date() }).where(eq(schema.pedido.id, p.id));
+    return { ok: true };
+  }
   const png = await readMediaFile(organizationId, p.imagenId).catch(() => null);
   if (!png) return { ok: false, error: "No se encontró la imagen del pedido" };
   try {
@@ -253,15 +267,12 @@ async function actualizarMonto(organizationId: string, contactId: string) {
     .where(and(eq(schema.lead.organizationId, organizationId), eq(schema.lead.contactId, contactId)));
 }
 
+const lineasDeTexto = (t: string) => t.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 14);
+
 async function dibujar(organizationId: string, d: DatosPedido, numero: string, emitida: Date) {
-  const [org] = await getDb()
-    .select({ name: schema.organization.name })
-    .from(schema.organization)
-    .where(eq(schema.organization.id, organizationId))
-    .limit(1);
-  const lineas = d.lineas.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 14);
+  const lineas = lineasDeTexto(d.lineas);
   const png = await renderFactura({
-    negocio: process.env.NOMBRE_NEGOCIO_FACTURA?.trim() || org?.name || "Tu pedido",
+    negocio: await negocioDeFactura(organizationId),
     numero,
     emitida: emitida.toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Bogota" }),
     cliente: d.cliente,
@@ -293,9 +304,10 @@ export function resumenDeCambios(
 }
 
 /**
- * Edita un pedido y los clientes ligados. Conserva el número, rehace la imagen
- * y lo deja como NO enviado: la confirmación que tiene el cliente ya no es la
- * vigente. No le escribe a nadie.
+ * Edita un pedido y los clientes ligados. Conserva el número. Si cambia algo de
+ * lo que dice la confirmación, rehace la imagen y lo deja como NO enviado: la
+ * que tiene el cliente ya no es la vigente. Terminar de pagar NO la cambia: eso
+ * va en la confirmación final. No le escribe a nadie.
  */
 export async function editarPedido(
   organizationId: string,
@@ -320,7 +332,7 @@ export async function editarPedido(
   }
   const previos = (await contactosDe(organizationId, [antes])).get(antes.id) ?? [];
 
-  const { lineas, imagenId } = await dibujar(organizationId, d, antes.numero, antes.createdAt);
+  const lineas = lineasDeTexto(d.lineas);
   const nuevo = {
     cliente: d.cliente,
     lineas,
@@ -328,9 +340,16 @@ export async function editarPedido(
     entrega: d.entrega || null,
     total: d.total,
     abono: d.abono,
+    abonoInicial: siguienteAbonoInicial(antes, d),
   };
   const cambios = resumenDeCambios(antes, nuevo);
-  const cambioConfirmacion = cambios !== "" || antes.cliente !== d.cliente;
+  // Lo que se ve en la confirmación original, antes y después.
+  const cambioConfirmacion =
+    antes.cliente !== d.cliente ||
+    resumenDeCambios({ ...antes, abono: abonoOriginal(antes) }, { ...nuevo, abono: abonoOriginal(nuevo) }) !== "";
+  const imagenId = cambioConfirmacion
+    ? (await dibujar(organizationId, { ...d, abono: abonoOriginal(nuevo) }, antes.numero, antes.createdAt)).imagenId
+    : antes.imagenId;
   const fila = await db.transaction(async (tx) => {
     const [f] = await tx
       .update(schema.pedido)

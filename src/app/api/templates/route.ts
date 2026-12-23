@@ -4,6 +4,7 @@ import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { isTemplateLanguage } from "@/lib/template-languages";
+import { portadaDeEncuesta } from "@/server/encuesta";
 import {
   createTemplate,
   serializeTemplate,
@@ -34,6 +35,9 @@ const createSchema = z.object({
   body: z.string().trim().min(1).max(1024),
   examples: z.array(z.string().trim().max(200)).max(10).optional(),
   botones: z.array(z.string().trim().min(1).max(25)).max(3).optional(),
+  pie: z.string().trim().min(1).max(60).optional(),
+  /** Con la imagen de la encuesta como encabezado. */
+  portada: z.literal("encuesta").optional(),
 });
 
 export const POST = withAuth(async (session, req: Request) => {
@@ -41,7 +45,11 @@ export const POST = withAuth(async (session, req: Request) => {
   if (!body.ok) return body.response;
 
   try {
-    const template = await createTemplate(session.organizationId, body.data);
+    const { portada, ...datos } = body.data;
+    const template = await createTemplate(session.organizationId, {
+      ...datos,
+      ...(portada ? { imagen: await portadaDeEncuesta(session.organizationId) } : {}),
+    });
     return Response.json(
       { template: serializeTemplate(template) },
       { status: 201 }

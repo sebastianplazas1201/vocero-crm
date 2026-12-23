@@ -16,7 +16,9 @@ import {
   getCredentialsByWabaId,
   markReconnectRequired,
 } from "@/server/whatsapp/credentials";
-import { callGraphSend, SendError } from "@/server/inbox/send";
+import { callGraphSend, SendError, subirPortada } from "@/server/inbox/send";
+import { getEnv } from "@/lib/env";
+import { PLANTILLA_ENCUESTA_IMAGEN } from "@/lib/encuesta";
 import { serializeMessage } from "@/server/inbox/ingest";
 import type { WebhookValue } from "@/server/inbox/webhook";
 
@@ -78,6 +80,9 @@ export async function createTemplate(
     examples?: string[];
     /** Botones de respuesta rápida; al tocarlos, el rótulo entra como mensaje del cliente. */
     botones?: string[];
+    /** PNG de muestra para el encabezado: la plantilla queda con imagen arriba. */
+    imagen?: Buffer;
+    pie?: string;
   }
 ): Promise<TemplateRow> {
   const variableError = validateBodyVariables(input.body);
@@ -107,6 +112,7 @@ export async function createTemplate(
   );
   let waTemplateId: string | null = null;
   try {
+    const muestra = input.imagen ? await subirMuestra(creds.token, input.imagen) : null;
     // 065: desde el split de 2026, las plantillas se crean en la Cuenta de
     // mensajes; en la de WhatsApp Meta responde #100/2388339.
     const res = await graphRequest<{ id?: string; status?: string }>(
@@ -119,6 +125,7 @@ export async function createTemplate(
           language: input.language,
           category: input.category,
           components: [
+            ...(muestra ? [{ type: "HEADER", format: "IMAGE", example: { header_handle: [muestra] } }] : []),
             {
               type: "BODY",
               text: input.body,
@@ -126,6 +133,7 @@ export async function createTemplate(
                 ? { example: { body_text: [examples] } }
                 : {}),
             },
+            ...(input.pie ? [{ type: "FOOTER", text: input.pie }] : []),
             ...(input.botones?.length
               ? [{ type: "BUTTONS", buttons: input.botones.map((text) => ({ type: "QUICK_REPLY", text })) }]
               : []),
@@ -184,6 +192,29 @@ export async function createTemplate(
     })
     .returning();
   return inserted[0]!;
+}
+
+/**
+ * La imagen de ejemplo que Meta pide para revisar una plantilla con
+ * encabezado: se sube a la app (no al número) y devuelve un «handle».
+ */
+async function subirMuestra(token: string, png: Buffer): Promise<string> {
+  const env = getEnv();
+  const appId = env.META_APP_ID?.trim();
+  if (!appId) throw new TemplateError("invalid", "Falta META_APP_ID para subir la imagen de la plantilla");
+  const sesion = await graphRequest<{ id?: string }>(
+    `${appId}/uploads?file_name=portada.png&file_length=${png.byteLength}&file_type=image/png`,
+    { method: "POST", token }
+  );
+  if (!sesion.id) throw new TemplateError("meta_error", "Meta no aceptó la imagen de la plantilla");
+  const res = await fetch(`${env.META_GRAPH_BASE_URL}/${env.META_GRAPH_API_VERSION}/${sesion.id}`, {
+    method: "POST",
+    headers: { Authorization: `OAuth ${token}`, file_offset: "0" },
+    body: new Uint8Array(png),
+  }).catch(() => null);
+  const j = (await res?.json().catch(() => null)) as { h?: string } | null;
+  if (!j?.h) throw new TemplateError("meta_error", "Meta no aceptó la imagen de la plantilla");
+  return j.h;
 }
 
 /**
@@ -502,6 +533,14 @@ export async function sendTemplate(input: {
     );
   }
 
+  // Meta rechaza el envío si la plantilla lleva imagen arriba y no se manda.
+  const conImagen = template.name === PLANTILLA_ENCUESTA_IMAGEN;
+  const portada = conImagen
+    ? await subirPortada(creds, await (await import("@/server/encuesta")).portadaDeEncuesta(input.organizationId))
+    : null;
+  if (conImagen && !portada) {
+    throw new TemplateError("meta_unavailable", "No se pudo subir la imagen de la plantilla: intenta de nuevo");
+  }
   const waMessageId = await callGraphSend(creds, {
     messaging_product: "whatsapp",
     ...destinatario,
@@ -509,13 +548,15 @@ export async function sendTemplate(input: {
     template: {
       name: template.name,
       language: { code: template.language },
-      ...(variableCount > 0
+      ...(variableCount > 0 || portada
         ? {
             components: [
-              {
-                type: "body",
-                parameters: values.map((text) => ({ type: "text", text })),
-              },
+              ...(portada
+                ? [{ type: "header", parameters: [{ type: "image", image: { id: portada } }] }]
+                : []),
+              ...(variableCount > 0
+                ? [{ type: "body", parameters: values.map((text) => ({ type: "text", text })) }]
+                : []),
             ],
           }
         : {}),

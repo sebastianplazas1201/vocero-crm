@@ -1,19 +1,24 @@
-import { and, desc, eq, gt, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import {
   calificacionDe,
   CALIFICACIONES,
   esComentario,
+  numeroFinal,
+  PIE_ENCUESTA,
   PLANTILLA_ENCUESTA,
+  PLANTILLA_ENCUESTA_IMAGEN,
   RESPUESTA_A_COMENTARIO,
   respuestaACalificacion,
   rotuloDe,
+  textoDeConfirmacionFinal,
   textoDeEncuesta,
   variablesDeEncuesta,
 } from "@/lib/encuesta";
 import { upsertFicha } from "@/server/bot/ficha";
-import { sendInteractiveButtons, sendText } from "@/server/inbox/send";
+import { renderFactura, renderPortadaEncuesta } from "@/server/factura";
+import { sendInteractiveButtons, sendMediaMessage, sendText } from "@/server/inbox/send";
 import { isWindowOpen } from "@/server/inbox/window";
 import { marcarAlerta, notaDelSistema } from "@/server/marcas-agente";
 import { sendTemplate, syncTemplates } from "@/server/whatsapp/templates";
@@ -32,6 +37,52 @@ const VIGENCIA = 14 * 24 * H;
 const PARA_COMENTAR = 24 * H;
 
 export type ResultadoEncuesta = { ok: true } | { ok: false; status: number; error: string };
+
+type Pedido = typeof schema.pedido.$inferSelect;
+
+export async function negocioDeFactura(organizationId: string): Promise<string> {
+  const fijo = process.env.NOMBRE_NEGOCIO_FACTURA?.trim();
+  if (fijo) return fijo;
+  const [org] = await getDb()
+    .select({ name: schema.organization.name })
+    .from(schema.organization)
+    .where(eq(schema.organization.id, organizationId))
+    .limit(1);
+  return org?.name || "Tu pedido";
+}
+
+export const portadaDeEncuesta = (organizationId: string): Promise<Buffer> =>
+  negocioDeFactura(organizationId).then(renderPortadaEncuesta);
+
+/** La confirmación final se dibuja con los datos de hoy; la original del pedido no se toca. */
+export async function imagenFinal(p: Pedido): Promise<Buffer> {
+  return renderFactura({
+    negocio: await negocioDeFactura(p.organizationId),
+    numero: numeroFinal(p.numero),
+    emitida: (p.finalEnviadaAt ?? new Date()).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "America/Bogota" }),
+    cliente: p.cliente,
+    lineas: p.lineas,
+    fechaEntrega: p.fechaEntrega ?? undefined,
+    entrega: p.entrega ?? undefined,
+    total: p.total,
+    abono: p.abonoInicial ?? 0,
+    final: true,
+  });
+}
+
+/** La envía y lo anota. Solo con la ventana de 24 h abierta. */
+export async function enviarConfirmacionFinal(p: Pedido, conversationId: string): Promise<void> {
+  await sendMediaMessage({
+    organizationId: p.organizationId,
+    conversationId,
+    file: { data: await imagenFinal(p), mimeType: "image/png", fileName: `pedido-${numeroFinal(p.numero)}.png` },
+    caption: textoDeConfirmacionFinal(p.numero, p.cliente, p.total),
+  });
+  await getDb()
+    .update(schema.pedido)
+    .set({ finalEnviadaAt: new Date() })
+    .where(scoped(schema.pedido.organizationId, p.organizationId, eq(schema.pedido.id, p.id)));
+}
 
 /** Marca el pedido como entregado y, si se pide, envía la encuesta al chat. */
 export async function cerrarPedido(input: {
@@ -69,19 +120,27 @@ export async function cerrarPedido(input: {
   if (!reservado.length) return { ok: false, status: 409, error: "La encuesta se acaba de enviar" };
 
   try {
-    const { messageId } = isWindowOpen(conv.lastInboundAt)
-      ? await sendInteractiveButtons({
-          organizationId,
-          conversationId: conv.id,
-          cuerpo: textoDeEncuesta(p.cliente, p.total),
-          botones: CALIFICACIONES.map((c) => c.rotulo),
-        })
-      : await sendTemplate({
-          organizationId,
-          conversationId: conv.id,
-          templateId: await plantillaAprobada(organizationId),
-          variables: variablesDeEncuesta(p.cliente, p.total),
-        });
+    let messageId: string;
+    if (isWindowOpen(conv.lastInboundAt)) {
+      // Primero la confirmación final; la encuesta queda de última, con sus botones a la mano.
+      if (!p.finalEnviadaAt) await enviarConfirmacionFinal(p, conv.id);
+      ({ messageId } = await sendInteractiveButtons({
+        organizationId,
+        conversationId: conv.id,
+        cuerpo: textoDeEncuesta(p.cliente, p.total),
+        botones: CALIFICACIONES.map((c) => c.rotulo),
+        imagen: await portadaDeEncuesta(organizationId),
+        pie: PIE_ENCUESTA,
+      }));
+    } else {
+      // Con la ventana cerrada solo cabe la plantilla: la final va cuando responda.
+      ({ messageId } = await sendTemplate({
+        organizationId,
+        conversationId: conv.id,
+        templateId: await plantillaAprobada(organizationId),
+        variables: variablesDeEncuesta(p.cliente, p.total),
+      }));
+    }
     await db.update(schema.pedido).set({ encuestaMensajeId: messageId }).where(mio);
   } catch (err) {
     // No salió: queda como estaba, para poder intentarlo otra vez.
@@ -95,24 +154,26 @@ export async function cerrarPedido(input: {
   return { ok: true };
 }
 
+/** La de imagen si ya está aprobada; si no, la de solo texto. */
 async function plantillaAprobada(organizationId: string): Promise<string> {
-  const buscar = async () =>
-    (
-      await getDb()
-        .select({ id: schema.template.id, status: schema.template.status })
-        .from(schema.template)
-        .where(scoped(schema.template.organizationId, organizationId, eq(schema.template.name, PLANTILLA_ENCUESTA)))
-        .limit(1)
-    )[0];
-  let t = await buscar();
-  if (t?.status === "pending") {
+  const buscar = () =>
+    getDb()
+      .select({ id: schema.template.id, name: schema.template.name, status: schema.template.status })
+      .from(schema.template)
+      .where(
+        scoped(schema.template.organizationId, organizationId, inArray(schema.template.name, [PLANTILLA_ENCUESTA_IMAGEN, PLANTILLA_ENCUESTA]))
+      );
+  let todas = await buscar();
+  if (todas.some((t) => t.status === "pending")) {
     // Los avisos de aprobación no siempre llegan por webhook.
     await syncTemplates(organizationId).catch(() => 0);
-    t = await buscar();
+    todas = await buscar();
   }
-  if (t?.status === "approved") return t.id;
+  const aprobadas = todas.filter((t) => t.status === "approved");
+  const t = aprobadas.find((x) => x.name === PLANTILLA_ENCUESTA_IMAGEN) ?? aprobadas[0];
+  if (t) return t.id;
   throw new Error(
-    !t || t.status === "rejected"
+    !todas.some((x) => x.status === "pending")
       ? `Pasaron más de 24 horas desde su último mensaje y la plantilla «${PLANTILLA_ENCUESTA}» no está aprobada por Meta. La cena quedó marcada como entregada.`
       : "Pasaron más de 24 horas desde su último mensaje y Meta sigue revisando la plantilla de la encuesta. La cena quedó marcada como entregada; envía la encuesta cuando la aprueben o si el cliente escribe."
   );
@@ -161,6 +222,12 @@ export async function atenderRespuestaDeEncuesta(input: {
     const rotulo = rotuloDe(calificacion)!;
     await upsertFicha({ organizationId, contactId: input.contactId, ficha: { satisfaccion: rotulo } }).catch(() => {});
     await notaDelSistema(organizationId, conversationId, `⭐ Encuesta del pedido ${p.numero}: ${rotulo}`).catch(() => {});
+    // Salió por plantilla: ahora que respondió, ya cabe la confirmación final.
+    if (!p.finalEnviadaAt && p.total > 0 && p.abono >= p.total) {
+      await enviarConfirmacionFinal(p, conversationId).catch((e) =>
+        console.error("[encuesta] no salió la confirmación final", e instanceof Error ? e.message : e)
+      );
+    }
     await sendText({ organizationId, conversationId, text: respuestaACalificacion(calificacion) }).catch((e) =>
       console.error("[encuesta] no salió el agradecimiento", e instanceof Error ? e.message : e)
     );

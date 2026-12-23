@@ -1433,11 +1433,15 @@ export const pedido = pgTable(
     entrega: text("entrega"),
     total: integer("total").notNull(),
     abono: integer("abono").notNull(),
+    /** El primer abono, cuando ya se pagó todo: es lo que dice la confirmación original. */
+    abonoInicial: integer("abono_inicial"),
     /** Dónde quedó el PNG del resumen en el almacenamiento de medios. */
     imagenId: text("imagen_id").notNull(),
     enviadoAt: timestamp("enviado_at"),
     /** El equipo marcó que la cena ya se entregó. */
     entregadoAt: timestamp("entregado_at"),
+    /** Cuándo salió la confirmación final («N.º …-F»). */
+    finalEnviadaAt: timestamp("final_enviada_at"),
     /** Encuesta de satisfacción (`src/server/encuesta.ts`): a qué chat salió y con qué mensaje. */
     encuestaAt: timestamp("encuesta_at"),
     encuestaConversationId: text("encuesta_conversation_id"),

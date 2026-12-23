@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CALIFICACIONES, rotuloDe, textoDeEncuesta, type Satisfaccion } from "@/lib/encuesta";
+import { CALIFICACIONES, numeroFinal, rotuloDe, textoDeEncuesta, type Satisfaccion } from "@/lib/encuesta";
 import type { FichaDto } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +22,7 @@ type PedidoDto = {
   enviado: boolean;
   createdAt: string;
   imagenUrl: string;
+  finalUrl: string | null;
   pagado: boolean;
   entregado: boolean;
   entregaFutura: boolean;
@@ -36,6 +37,9 @@ const num = (v: unknown) => {
   return Number.isFinite(n) && n > 0 ? String(n) : "";
 };
 const pesos = (n: number) => "$" + n.toLocaleString("es-CO");
+
+/** *negrita* como la muestra WhatsApp. */
+const conNegrita = (t: string) => t.split(/\*([^*\n]+)\*/).map((x, i) => (i % 2 ? <strong key={i}>{x}</strong> : x));
 
 /**
  * Pedidos del contacto. En la bandeja (`conversationId`) el botón confirma el
@@ -289,6 +293,11 @@ export function ConfirmarPedido({
               <button onClick={() => void borrar(p.id)} className="text-[12px] text-text-3 hover:text-foreground" aria-label={`Eliminar pedido ${p.numero}`}>
                 Eliminar
               </button>
+              {p.finalUrl && cerrando !== p.id && (
+                <a href={p.finalUrl} target="_blank" rel="noreferrer" className="w-full text-[12px] text-text-2 hover:underline">
+                  Ver confirmación final N.º {numeroFinal(p.numero)}
+                </a>
+              )}
               {p.pagado && !p.satisfaccion && cerrando !== p.id && (
                 <button
                   onClick={() => {
@@ -302,9 +311,14 @@ export function ConfirmarPedido({
               )}
               {cerrando === p.id && (
                 <div className="w-full space-y-2 border-t pt-2">
-                  <p className="text-[12px] text-text-3">Le llegará este mensaje:</p>
-                  <div className="rounded-md bg-muted p-2 text-[12px] text-text-2">
-                    {textoDeEncuesta(p.cliente, p.total)}
+                  <p className="text-[12px] text-text-3">Le llegará la confirmación final y luego la encuesta:</p>
+                  {p.finalUrl && (
+                    <a href={p.finalUrl} target="_blank" rel="noreferrer" title="Abrir la confirmación final">
+                      <img src={p.finalUrl} alt={`Confirmación final ${numeroFinal(p.numero)}`} className="w-40 rounded-md border" />
+                    </a>
+                  )}
+                  <div className="whitespace-pre-line rounded-md bg-muted p-2 text-[12px] text-text-2">
+                    {conNegrita(textoDeEncuesta(p.cliente, p.total))}
                     <span className="mt-1 block font-medium">{CALIFICACIONES.map((c) => c.rotulo).join(" · ")}</span>
                   </div>
                   {p.entregaFutura && !p.entregado && (

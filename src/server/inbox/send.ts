@@ -823,19 +823,25 @@ export async function sendInteractiveButtons(input: {
   organizationId: string;
   cuerpo: string;
   botones: readonly string[];
+  /** PNG que va arriba del texto. Conviene 1,91:1: es lo que WhatsApp muestra sin recortar. */
+  imagen?: Buffer;
+  pie?: string;
 }): Promise<SendResult> {
   const target = await prepareSend(input.conversationId, input.organizationId);
   if (!target.credentials || target.instagram || target.messenger || target.tiktok) {
     throw new SendError("meta_error", "Este canal no admite botones");
   }
   const botones = input.botones.slice(0, 3).map((b) => b.slice(0, 20));
+  const portada = input.imagen ? await subirPortada(target.credentials, input.imagen) : null;
   const waMessageId = await callGraphSend(target.credentials, {
     messaging_product: "whatsapp",
     ...target.destinatario,
     type: "interactive",
     interactive: {
       type: "button",
+      ...(portada ? { header: { type: "image", image: { id: portada } } } : {}),
       body: { text: input.cuerpo.slice(0, 1024) },
+      ...(input.pie ? { footer: { text: input.pie.slice(0, 60) } } : {}),
       action: { buttons: botones.map((title, i) => ({ type: "reply", reply: { id: `btn_${i + 1}`, title } })) },
     },
   });
@@ -849,6 +855,16 @@ export async function sendInteractiveButtons(input: {
     origin: "operator",
   });
   return { messageId };
+}
+
+/** Sin la portada el mensaje sigue sirviendo: si no sube, sale solo con el texto. */
+export async function subirPortada(credentials: Credentials, png: Buffer): Promise<string | null> {
+  try {
+    return await uploadGraphMedia(credentials, { data: png, mimeType: "image/png", fileName: "portada.png" });
+  } catch (err) {
+    console.warn("[envio] no se pudo subir la portada:", err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 /** Llama a Graph /messages y traduce errores de Meta a SendError. */
