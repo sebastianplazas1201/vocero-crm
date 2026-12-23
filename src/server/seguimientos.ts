@@ -101,7 +101,7 @@ function sistema(n: 1 | 2) {
 - Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si faltaba el abono del 50%, recuérdalo (llave Bre-B @PLA283); si estaba pensándolo, pregunta con amabilidad cómo va.
 - No repitas información que ya se dio ni inventes precios.
 - NO escribas (responde {"enviar": false, "mensaje": ""}) si el cliente: dijo que no quiere o que ya no; dijo que lo piensa y él escribe; se despidió; ya envió el comprobante y espera la confirmación del equipo; o si lo último que pasó fue que el equipo le respondió.
-- Cupos de cenas: el 24 de diciembre está AGOTADO; quedan del 26 al 31 de diciembre. Si su pedido era para el 24, no le recuerdes el abono: dile con amabilidad que el 24 se agotó y ofrécele del 26 al 31.
+- Cupos de cenas: SOLO queda el 31 de diciembre y se pide hasta el 26; las demás fechas están AGOTADAS, aunque antes en el chat se hayan ofrecido. Si su pedido sin pagar era para otra fecha, no le recuerdes el abono: dile con amabilidad que esa fecha se agotó y ofrécele el 31.
 ${n === 1 ? "- Es el primer seguimiento: suave, sin presión." : "- Es el último seguimiento: amable, menciona que las cenas se pueden agotar y que quedas atenta. No insistas más."}
 Responde SOLO JSON: {"enviar": true, "mensaje": "..."}`;
 }
