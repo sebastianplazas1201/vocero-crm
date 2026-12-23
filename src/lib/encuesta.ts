@@ -40,12 +40,15 @@ export function textoDeEncuesta(cliente: string, total: number): string {
   return CUERPO_PLANTILLA_IMAGEN.replace(/\{\{(\d)\}\}/g, (_m, i: string) => v[Number(i) - 1] ?? "");
 }
 
+/** WhatsApp muestra la imagen borrosa hasta que la tocan, si no tienen la descarga automática. */
+export const TOCA_LA_IMAGEN = "_Toca la imagen para verla completa._";
+
 /** La confirmación final es otro documento: el número del pedido con «-F». */
 export const numeroFinal = (numero: string) => `${numero}-F`;
 
 export function textoDeConfirmacionFinal(numero: string, cliente: string, total: number): string {
   const [nombre, monto] = variablesDeEncuesta(cliente, total);
-  return `*Pago completo, ${nombre}.*\n\nEsta es tu confirmación final *N.º ${numeroFinal(numero)}*: recibimos *${monto}* y no tienes saldo pendiente.`;
+  return `*Pago completo, ${nombre}.*\n\nEsta es tu confirmación final *N.º ${numeroFinal(numero)}*: recibimos *${monto}* y no tienes saldo pendiente.\n\n${TOCA_LA_IMAGEN}`;
 }
 
 /**

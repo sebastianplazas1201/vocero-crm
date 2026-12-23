@@ -1,3 +1,4 @@
+import { TOCA_LA_IMAGEN } from "@/lib/encuesta";
 import { ALERTA_PAGO_SIN_FECHA } from "@/lib/fecha-de-cena";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -307,7 +308,7 @@ export async function ejecutarMarcas(
         await notaDelSistema(organizationId, conversationId, `⚠️ Ana quiso enviar «${nombre}», pero ese archivo no existe.`);
         continue;
       }
-      await sendMediaMessage({ conversationId, organizationId, file: archivo, aiGenerated: true });
+      await sendMediaMessage({ conversationId, organizationId, file: archivo, aiGenerated: true, ...(archivo.mimeType.startsWith("image/") ? { caption: TOCA_LA_IMAGEN } : {}) });
     } catch (err) {
       console.error("[marcas] no se pudo enviar el recurso", nombre, err);
       await notaDelSistema(organizationId, conversationId, `⚠️ No se pudo enviar «${nombre}» al cliente.`).catch(() => {});

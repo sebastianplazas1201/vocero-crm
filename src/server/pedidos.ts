@@ -9,7 +9,7 @@ import { upsertFicha } from "@/server/bot/ficha";
 import { notaDelSistema, pasarACliente } from "@/server/marcas-agente";
 import { pesos, renderFactura } from "@/server/factura";
 import { personasDeLineas } from "@/server/exportar-pedidos";
-import { abonoOriginal, siguienteAbonoInicial, type Satisfaccion } from "@/lib/encuesta";
+import { abonoOriginal, siguienteAbonoInicial, TOCA_LA_IMAGEN, type Satisfaccion } from "@/lib/encuesta";
 import { cerrarPedido, enviarConfirmacionFinal, imagenFinal, negocioDeFactura, type ResultadoEncuesta } from "@/server/encuesta";
 import { diaBogota, fechaDeEntrega } from "@/server/excel-pedidos";
 import { esNumeroDePrueba } from "@/server/numero-de-prueba";
@@ -164,7 +164,7 @@ function textoDeConfirmacion(cliente: string, fechaEntrega: string | null, saldo
     `Listo, ${nombre}. Recibimos tu abono y tu pedido quedó confirmado.` +
     (fechaEntrega ? ` Te esperamos el ${fechaEntrega}.` : "") +
     (saldo > 0 ? ` El saldo de ${pesos(saldo)} lo pagas al recibir.` : "") +
-    " Gracias por elegirnos."
+    ` Gracias por elegirnos.\n\n${TOCA_LA_IMAGEN}`
   );
 }
 

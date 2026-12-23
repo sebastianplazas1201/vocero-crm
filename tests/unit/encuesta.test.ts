@@ -24,7 +24,7 @@ describe("encuesta de satisfacción", () => {
     expect(validateBodyVariables(CUERPO_PLANTILLA_ENCUESTA)).toBeNull();
     expect(validateBodyVariables(CUERPO_PLANTILLA_IMAGEN)).toBeNull();
     expect(PIE_ENCUESTA.length).toBeLessThanOrEqual(60);
-    expect(textoDeConfirmacionFinal("ABC123", "Alejandra Hidalgo", 202500)).toContain("N.º ABC123-F");
+    expect(textoDeConfirmacionFinal("ABC123", "Alejandra Hidalgo", 202500)).toMatch(/N\.º ABC123-F[\s\S]*Toca la imagen para verla completa/);
   });
   it("los rótulos caben en un botón de WhatsApp", () => {
     for (const c of CALIFICACIONES) expect(c.rotulo.length).toBeLessThanOrEqual(20);
