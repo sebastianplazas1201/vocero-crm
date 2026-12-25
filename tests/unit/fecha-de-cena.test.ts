@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  ALERTA_PAGO_CENAS_CERRADAS,
   ALERTA_PAGO_SIN_FECHA,
+  CENAS_CERRADAS_TEXTO,
+  cenasCerradas,
   daDatosDePago,
+  esRecursoDeCenas,
   fechaAcordada,
+  revisarCierre,
   revisarFecha,
   type LineaFecha,
 } from "@/lib/fecha-de-cena";
@@ -84,5 +89,53 @@ describe("revisión del mensaje de Ana", () => {
     const d = "Puedes pagar a la llave @PLA283.";
     expect(revisarFecha(d, false, [c("un domicilio de almuerzo")]).texto).toBe(d);
     expect(revisarFecha("¿Qué salsa prefieres?", false, [inicio]).texto).toBe("¿Qué salsa prefieres?");
+  });
+});
+
+describe("cenas cerradas", () => {
+  const nada = { pago: false, pideCena: false };
+  it("cerradas salvo que el entorno diga lo contrario", () => {
+    expect(cenasCerradas()).toBe(true);
+    vi.stubEnv("CENAS_NAVIDENAS", "abiertas");
+    expect(cenasCerradas()).toBe(false);
+    vi.unstubAllEnvs();
+  });
+  it.each([
+    "Sí, todavía tenemos cenas. En este momento solo nos queda cupo para el *31 de diciembre*. ¿Te sirve esa fecha?",
+    "Perfecto, Carlos, el 31 de diciembre sí tenemos cupo.",
+    "Con gusto. ¿Qué proteína prefieres?",
+  ])("no ofrece: %s", (t) => {
+    expect(revisarCierre(t, nada, [inicio], false)).toMatchObject({ texto: CENAS_CERRADAS_TEXTO, retenido: true });
+  });
+  it("el menú y las listas de cenas no salen, ni a quien ya tiene pedido", () => {
+    for (const n of ["menu-cenas", "proteinas", "acompanamiento-1", "salsa", "Elige tu salsa"]) expect(esRecursoDeCenas(n)).toBe(true);
+    expect(esRecursoDeCenas("carta")).toBe(false);
+    expect(revisarCierre("Aquí te dejo el menú.", { pago: false, pideCena: true }, [], true).texto).toBe(CENAS_CERRADAS_TEXTO);
+  });
+  it("la llave no sale para una cena nueva, sí para el saldo de una confirmada", () => {
+    const r = revisarCierre(LLAVE, nada, [inicio, c("para el 31")], false);
+    expect(r.retenido).toBe(true);
+    expect(daDatosDePago(r.texto)).toBe(false);
+    expect(r.texto).not.toMatch(/101\.250|abono/);
+    const saldo = "El saldo de 81.000 lo pagas a la llave @PLA283.";
+    expect(revisarCierre(saldo, nada, [inicio], true)).toEqual({ texto: saldo, alerta: null, retenido: false });
+  });
+  it("un pago sin pedido avisa al equipo y no cambia el mensaje", () => {
+    const r = revisarCierre("Recibido, gracias.", { pago: true, pideCena: false }, [inicio], false);
+    expect(r).toEqual({ texto: "Recibido, gracias.", alerta: ALERTA_PAGO_CENAS_CERRADAS, retenido: false });
+  });
+  it("no toca una negativa ni lo que no es de cenas", () => {
+    for (const t of [
+      "Las cenas ya están cerradas y no tenemos cupo para el 31 de diciembre.",
+      "Tu cena del 31 de diciembre se entrega de 9:00 a. m. a 2:00 p. m.",
+      "Las cenas ya cerraron, pero tenemos disponibilidad para una mesa el 28.",
+      CENAS_CERRADAS_TEXTO,
+    ])
+      expect(revisarCierre(t, nada, [inicio], false).texto).toBe(t);
+    // Preguntó por la cena y terminó pidiendo un almuerzo.
+    const pago = "El total es 72.000, a la llave @PLA283.";
+    expect(revisarCierre(pago, nada, [inicio, a(CENAS_CERRADAS_TEXTO), c("entonces un almuerzo a domicilio")], false).texto).toBe(pago);
+    const almuerzo = "Puedes pagar el almuerzo a la llave @PLA283.";
+    expect(revisarCierre(almuerzo, nada, [c("un domicilio de almuerzo")], false).texto).toBe(almuerzo);
   });
 });

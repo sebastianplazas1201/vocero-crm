@@ -6,6 +6,15 @@
  * comprueba aquí, sobre el texto que está por salir.
  */
 
+/**
+ * Las cenas de 2026 se cerraron el 25 de diciembre: Ana no ofrece ni cobra
+ * pedidos nuevos. Para reabrir: `CENAS_NAVIDENAS=abiertas` en el entorno, y
+ * poner al día FECHA_CON_CUPO y las instrucciones de Ana.
+ */
+export function cenasCerradas(): boolean {
+  return process.env.CENAS_NAVIDENAS?.trim().toLowerCase() !== "abiertas";
+}
+
 /** La única fecha con cupo. Al cambiarla, cambiar también las instrucciones de Ana. */
 export const FECHA_CON_CUPO = "31 de diciembre";
 const DIA = "31";
@@ -73,13 +82,13 @@ export const PREGUNTA_FECHA_TRAS_PAGO = `Una cosa importante: para las cenas nav
 export const ALERTA_PAGO_SIN_FECHA = `Envió un pago SIN fecha acordada: solo hay cupo para el ${FECHA_CON_CUPO}. No confirmes el pedido hasta que acepte la fecha`;
 
 /** Quita las frases que hablan del pago o de una fecha sin cupo, y las preguntas (solo debe quedar la de la fecha). */
-function sinFrasesDePago(texto: string): string {
+function sinFrasesDePago(texto: string, quitar?: (frase: string) => boolean): string {
   return texto
     .split(/\n+/)
     .map((p) =>
       p
         .split(/(?<=[.!?])\s+(?=[¿¡A-ZÁÉÍÓÚÑ*])/)
-        .filter((f) => !FRASE_DE_PAGO.test(f) && !f.includes("?") && menciona(f) !== "otra")
+        .filter((f) => !FRASE_DE_PAGO.test(f) && !f.includes("?") && menciona(f) !== "otra" && !quitar?.(f))
         .join(" ")
         .trim()
     )
@@ -113,6 +122,66 @@ export function revisarFecha(texto: string, marcaPago: boolean, lineas: LineaFec
   }
   return { texto: [sinFrasesDePago(texto), PREGUNTA_FECHA].filter(Boolean).join("\n\n"), alerta: null, retenido: true };
 }
+
+export const CENAS_CERRADAS_TEXTO =
+  "Las cenas navideñas de este año ya están cerradas y no estamos recibiendo más pedidos. Si ya tienes una reservada con nosotros, cuéntame a nombre de quién quedó y el equipo la revisa.\n\nEl restaurante sigue atendiendo: con gusto te comparto la carta o te ayudo a reservar una mesa.";
+export const ALERTA_PAGO_CENAS_CERRADAS =
+  "Envió un pago y no tiene pedido en el CRM, con las cenas CERRADAS: busca si reservó por el otro número; si no, hay que devolverle el dinero";
+
+/** Archivos y listas que solo sirven para armar una cena nueva. */
+const ES_DE_CENAS = /menu-?\s*cenas|proteina|acompanamiento|salsa/;
+export function esRecursoDeCenas(nombre: string): boolean {
+  return ES_DE_CENAS.test(plano(nombre));
+}
+
+/** «Nos queda cupo para el 31», «¿te sirve esa fecha?», «¿qué proteína prefieres?». */
+const OFRECE =
+  /\b(?:queda|quedan|tenemos|hay|tengo)\s+(?:\w+\s+)?(?:cupos?|disponibilidad)\b|\b(?:apart|separ|reserv)(?:ar|amos|as|es|emos)\s+(?:tu|la|una)\s+cena\b|\bte\s+sirve\s+(?:esa\s+fecha|el\s+\W*31)|\b(?:que|cual)\s+(?:proteina|salsa|acompanamientos?)\b/;
+const NIEGA = /\b(?:no|ya no|tampoco|sin|nunca)\b/;
+/** El restaurante sigue abierto: una mesa o un almuerzo sí se ofrecen. */
+const DEL_RESTAURANTE = /\b(?:mesas?|almuerz\w*|almorzar|carta)\b/;
+/** Preguntó por una cena y ahora va en una mesa, un almuerzo o la carta: esos pagos sí proceden. */
+function hablaDelRestaurante(texto: string, lineas: LineaFecha[]): boolean {
+  const t = plano(texto);
+  if (/\bcenas?\b|navide/.test(t)) return false;
+  return DEL_RESTAURANTE.test([t, ...lineas.slice(-6).filter((l) => l.quien === "CLIENTE").map((l) => plano(l.texto))].join("\n"));
+}
+function ofreceCena(texto: string): boolean {
+  return plano(texto)
+    .split(/(?<=[.!?\n])\s*/)
+    .some((f) => OFRECE.test(f) && !NIEGA.test(f) && !DEL_RESTAURANTE.test(f));
+}
+
+/**
+ * Última puerta con las cenas cerradas: no sale el menú, ni un cupo, ni la
+ * llave para una cena nueva. `tienePedido`: el cliente ya tiene su cena y
+ * puede pagar el saldo; a él solo se le frena que arme otra.
+ */
+export function revisarCierre(
+  texto: string,
+  marcas: { pago: boolean; pideCena: boolean },
+  lineas: LineaFecha[],
+  tienePedido: boolean
+): RevisionFecha {
+  const igual = { texto, alerta: null, retenido: false };
+  const datos = daDatosDePago(texto);
+  const deCenas = marcas.pideCena || esChatDeCenas([...lineas, { quien: "ANA", texto }]);
+  if (!deCenas || (!marcas.pideCena && hablaDelRestaurante(texto, lineas))) return igual;
+  if (!tienePedido && (marcas.pago || (datos && ACUSE.test(plano(texto))))) {
+    return { ...igual, alerta: ALERTA_PAGO_CENAS_CERRADAS };
+  }
+  if (marcas.pideCena || ofreceCena(texto)) return { texto: CENAS_CERRADAS_TEXTO, alerta: null, retenido: true };
+  if (datos && !tienePedido) {
+    const resto = sinFrasesDePago(texto, (f) => /\bcenas?\b|\btotal\b|\d{2,3}\.\d{3}/.test(plano(f)));
+    return { texto: [resto, CENAS_CERRADAS_TEXTO].filter(Boolean).join("\n\n"), alerta: null, retenido: true };
+  }
+  return igual;
+}
+
+/** Para el contexto de Ana, siempre, mientras estén cerradas. */
+export const AVISO_CENAS_CERRADAS = `CENAS NAVIDEÑAS: CERRADAS. Ya no se reciben pedidos de cenas este año, tampoco para el 31 de diciembre. Esto manda sobre lo que se haya dicho antes en el chat, aunque TÚ hayas ofrecido el 31 o el pedido esté a medias: discúlpate con amabilidad y dilo claro. No des precios, menú, llave ni Nequi para una cena nueva.
+Quien YA reservó (por aquí o por el otro número) conserva su cena: nunca le digas que no hay cupo ni que está cerrado. Si no ves su pedido, pide el nombre de la reserva y usa [[ALERTA: dice que ya reservó, buscar pedido]]. Si quiere agregar personas o platos, lo decide el equipo: usa [[ALERTA: quiere agregar a su pedido]].
+El RESTAURANTE sigue en operación normal: carta, reserva de mesas y domicilios del día. «El menú» es la carta del restaurante. No abre el 25 de diciembre ni el 1 de enero.`;
 
 /** Para el contexto de Ana, mientras la fecha no esté acordada. */
 export const AVISO_SIN_FECHA = `FECHA DE ENTREGA: TODAVÍA NO ESTÁ ACORDADA EN ESTE CHAT.

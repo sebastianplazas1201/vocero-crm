@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import { daDatosDePago, esChatDeCenas, fechaAcordada, revisarFecha } from "@/lib/fecha-de-cena";
+import { cenasCerradas, daDatosDePago, esChatDeCenas, esRecursoDeCenas, fechaAcordada, revisarCierre, revisarFecha } from "@/lib/fecha-de-cena";
+import type { Marcas } from "@/server/marcas-agente";
 import { lineasDeConversacion, type LineaChat } from "@/server/cerebro/contexto";
 
 /** Con un pedido ya confirmado, la fecha es la del pedido: puede ser otra (los del 24) y solo falta el saldo. */
@@ -33,8 +34,24 @@ async function tienePedido(organizationId: string, conversationId: string): Prom
 export async function aplicarGuardiaDeFecha(
   organizationId: string,
   conversationId: string,
-  marcas: { texto: string; pago: boolean; alertas: string[] }
+  marcas: Pick<Marcas, "texto" | "pago" | "alertas" | "recursos" | "listas">
 ): Promise<void> {
+  if (cenasCerradas()) {
+    const pideLista = (l: Marcas["listas"][number]) => esRecursoDeCenas("nombre" in l ? l.nombre : l.cuerpo);
+    const pideCena = marcas.recursos.some(esRecursoDeCenas) || marcas.listas.some(pideLista);
+    marcas.recursos = marcas.recursos.filter((r) => !esRecursoDeCenas(r));
+    marcas.listas = marcas.listas.filter((l) => !pideLista(l));
+    if (!marcas.texto && !pideCena && !marcas.pago) return;
+    const [lineas, conPedido] = await Promise.all([
+      lineasDeConversacion(organizationId, conversationId, 300),
+      tienePedido(organizationId, conversationId),
+    ]);
+    const r = revisarCierre(marcas.texto, { pago: marcas.pago, pideCena }, lineas, conPedido);
+    if (r.retenido) console.info(`[bot] cena nueva retenida en ${conversationId}: las cenas están cerradas`);
+    marcas.texto = r.texto;
+    if (r.alerta) marcas.alertas.push(r.alerta);
+    return;
+  }
   if (!marcas.pago && !daDatosDePago(marcas.texto)) return;
   if (await tienePedido(organizationId, conversationId)) return;
   const lineas = await lineasDeConversacion(organizationId, conversationId, 300);
@@ -46,6 +63,6 @@ export async function aplicarGuardiaDeFecha(
 
 /** ¿Hay que recordarle a Ana que falta la fecha? */
 export async function faltaLaFecha(organizationId: string, conversationId: string, lineas: LineaChat[]): Promise<boolean> {
-  if (!esChatDeCenas(lineas) || fechaAcordada(lineas)) return false;
+  if (cenasCerradas() || !esChatDeCenas(lineas) || fechaAcordada(lineas)) return false;
   return !(await tienePedido(organizationId, conversationId));
 }

@@ -1,5 +1,5 @@
 import { TOCA_LA_IMAGEN } from "@/lib/encuesta";
-import { ALERTA_PAGO_SIN_FECHA } from "@/lib/fecha-de-cena";
+import { ALERTA_PAGO_CENAS_CERRADAS, ALERTA_PAGO_SIN_FECHA } from "@/lib/fecha-de-cena";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { asc, eq } from "drizzle-orm";
@@ -347,18 +347,19 @@ export async function ejecutarMarcas(
   }
   if (marcas.pago) {
     const sinFecha = marcas.alertas.includes(ALERTA_PAGO_SIN_FECHA);
+    const cerradas = marcas.alertas.includes(ALERTA_PAGO_CENAS_CERRADAS);
     try {
       const etapa = await pasarACliente(organizationId, conversationId);
       await notaDelSistema(
         organizationId,
         conversationId,
-        `💸 El cliente envió el abono${etapa ? ` · pasó a «${etapa}»` : ""}. ${sinFecha ? "Falta acordar la fecha antes de confirmar el pedido." : "Revisa el pago y pulsa «Confirmar pedido»."}`
+        `💸 El cliente envió el abono${etapa ? ` · pasó a «${etapa}»` : ""}. ${cerradas ? "Las cenas están cerradas: revisa si ya había reservado antes de confirmar." : sinFecha ? "Falta acordar la fecha antes de confirmar el pedido." : "Revisa el pago y pulsa «Confirmar pedido»."}`
       );
       // La última alerta es la que se ve en la bandeja: la de la fecha manda.
       await marcarAlerta(
         organizationId,
         conversationId,
-        sinFecha ? ALERTA_PAGO_SIN_FECHA : "Envió el abono: revisa el pago y confirma el pedido"
+        cerradas ? ALERTA_PAGO_CENAS_CERRADAS : sinFecha ? ALERTA_PAGO_SIN_FECHA : "Envió el abono: revisa el pago y confirma el pedido"
       );
     } catch (err) {
       console.error("[marcas] no se pudo registrar el pago", err);

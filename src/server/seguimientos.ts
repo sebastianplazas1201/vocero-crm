@@ -4,6 +4,7 @@ import { getDb, schema } from "@/lib/db";
 import { chatJson } from "@/lib/ai";
 import { sendText } from "@/server/inbox/send";
 import { quitarEmojis } from "@/server/filtro-respuesta";
+import { cenasCerradas, esChatDeCenas } from "@/lib/fecha-de-cena";
 import { aplicarGuardiaDeFecha } from "@/server/cerebro/guardia-fecha";
 
 /**
@@ -99,13 +100,13 @@ export function clienteRechazo(texto: string | null | undefined): boolean {
 export function sistema(n: 1 | 2) {
   return `Eres Ana, del equipo de Gatos Restaurante (Bogotá). El cliente dejó de responder y le escribes un seguimiento por WhatsApp.
 - 1 o 2 frases, cálida, cordial y natural, como una persona. Sin emojis. Sin "¡Hola! Soy Ana" (ya se conocen): usa su nombre si lo sabes.
-- Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si no se acordó la fecha de entrega, pregunta primero si le sirve el 31 de diciembre y NO hables del pago; si faltaba el abono del 50%, recuérdalo (llave Bre-B @PLA283); si estaba pensándolo, pregunta con amabilidad cómo va.
+- Retoma exactamente donde quedó la conversación: si faltaba elegir algo, pregúntalo; si estaba pensándolo, pregunta con amabilidad cómo va.
 - No repitas información que ya se dio ni inventes precios.
 - El nombre del perfil de WhatsApp NO es un mensaje: puede ser una frase o un apodo («Las Amo», «Mi Cielo»). Nunca lo respondas ni lo agradezcas; úsalo solo si es claramente el nombre de una persona.
 - No agradezcas ni comentes cariño, emoción o algo que el cliente no haya escrito en la conversación. Nada de "qué lindo leerte" o "qué bonito": ve directo al punto pendiente.
 - NO escribas (responde {"enviar": false, "mensaje": ""}) si el cliente: dijo que no quiere o que ya no; dijo que lo piensa y él escribe; se despidió; ya envió el comprobante y espera la confirmación del equipo; o si lo último que pasó fue que el equipo le respondió.
-- Cupos de cenas: SOLO queda el 31 de diciembre y se pide hasta el 26; las demás fechas están AGOTADAS, aunque antes en el chat se hayan ofrecido. Si su pedido sin pagar era para otra fecha, no le recuerdes el abono: dile con amabilidad que esa fecha se agotó y ofrécele el 31.
-${n === 1 ? "- Es el primer seguimiento: suave, sin presión." : "- Es el último seguimiento: amable, menciona que las cenas se pueden agotar y que quedas atenta. No insistas más."}
+- Las CENAS NAVIDEÑAS están CERRADAS: no las ofrezcas ni pidas abono. Si la conversación era sobre una cena, NO escribas.
+${n === 1 ? "- Es el primer seguimiento: suave, sin presión." : "- Es el último seguimiento: amable y di que quedas atenta. No insistas más."}
 Responde SOLO JSON: {"enviar": true, "mensaje": "..."}`;
 }
 
@@ -187,6 +188,9 @@ async function quizaSeguir(
   const ultimosDelCliente = mensajes.filter((m) => m.direction === "in").slice(0, 3);
   if (ultimosDelCliente.some((m) => clienteRechazo(m.text))) return;
 
+  // Con las cenas cerradas no hay nada que recordarle a quien preguntó por una.
+  if (cenasCerradas() && esChatDeCenas(mensajes.map((m) => ({ quien: "ANA" as const, texto: m.text ?? "" })))) return;
+
   const enviados = mensajes
     .filter((m) => m.direction === "out" && m.aiGenerated && m.createdAt.getTime() - tIn > MARGEN_TURNO)
     .map((m) => m.createdAt.getTime())
@@ -219,7 +223,7 @@ async function quizaSeguir(
     console.info(`[seguimiento] ${c.id}: no aplica (la IA decidió no escribir)`);
     return;
   }
-  const mensaje = { texto: quitarEmojis(r.data.mensaje), pago: false, alertas: [] };
+  const mensaje = { texto: quitarEmojis(r.data.mensaje), pago: false, alertas: [], recursos: [], listas: [] };
   await aplicarGuardiaDeFecha(c.organizationId, c.id, mensaje);
   const { texto } = mensaje;
   if (!texto) return;

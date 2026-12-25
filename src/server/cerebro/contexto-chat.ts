@@ -4,7 +4,7 @@ import { getDb, schema } from "@/lib/db";
 import { lineasDeConversacion, transcript } from "@/server/cerebro/contexto";
 import { leerAudiosPendientes } from "@/server/cerebro/leer-audio";
 import { leerImagenesPendientes, pedidosCitados } from "@/server/cerebro/leer-imagen";
-import { AVISO_SIN_FECHA } from "@/lib/fecha-de-cena";
+import { AVISO_CENAS_CERRADAS, AVISO_SIN_FECHA, cenasCerradas } from "@/lib/fecha-de-cena";
 import { faltaLaFecha } from "@/server/cerebro/guardia-fecha";
 import { extraerRefChat } from "@/server/cerebro/ref-chat";
 
@@ -126,6 +126,8 @@ export async function conChatCompleto(organizationId: string, crudo: string): Pr
       if (await faltaLaFecha(organizationId, conversationId, lineas).catch(() => false)) partes.push(AVISO_SIN_FECHA);
       if (pedidaPorEquipo(conversationId)) partes.push(RETOMAR);
     }
+    // De último, para que pese más que lo ofrecido antes en el chat.
+    if (cenasCerradas()) partes.push(AVISO_CENAS_CERRADAS);
     const extra: Msg = { role: "system", content: partes.join("\n\n") };
     // Después de los mensajes de sistema de Nea, antes de la conversación.
     let i = 0;
